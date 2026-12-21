@@ -1,12 +1,12 @@
 import type { RefObject } from "react";
-import type { BrowserSettings, SplitView, TabInfo, ToolbarSide } from "@type/browser";
+import type { BrowserSettings, SplitView, TabInfo } from "@type/browser";
 import type { WindowTabsState } from "@/lib/use-browser";
 import { DevtoolsDivider } from "@/components/DevtoolsDivider";
 import { PageFailure } from "@/components/PageFailure";
 import { SplitDivider } from "@/components/SplitDivider";
+import { ActivityRail } from "./ActivityRail";
 import { VerticalTabs } from "../Tabs/VerticalTabs";
 import { PageLoading, pagePending, useShownPages } from "./PageLoading";
-import { ExtensionsToolbar } from "../Extensions/ExtensionsToolbar";
 import { ViewportBar } from "../DevTools/DevTools_ViewportBar";
 import { ViewportHandles } from "../DevTools/DevTools_ViewportHandles";
 import { PanelDock } from "@/components/PanelDock";
@@ -17,12 +17,9 @@ type BrowserBodyProps = {
   settings: BrowserSettings | null;
   vertical: boolean;
   sidebarRef: RefObject<HTMLElement | null>;
-  toolbarRef: RefObject<HTMLElement | null>;
   activeTab: TabInfo | undefined;
   split: SplitView | null;
   splitShown: boolean;
-  showToolStrip: boolean;
-  toolSide: ToolbarSide;
 };
 
 export function BrowserBody({
@@ -30,12 +27,9 @@ export function BrowserBody({
   settings,
   vertical,
   sidebarRef,
-  toolbarRef,
   activeTab,
   split,
   splitShown,
-  showToolStrip,
-  toolSide,
 }: BrowserBodyProps) {
   const devtools = snapshot.devtools;
   const panels = dockedPanels(snapshot.sidePanels);
@@ -45,11 +39,9 @@ export function BrowserBody({
   const shown = useShownPages(snapshot.tabs);
   return (
     <div id="browser-body" className="flex min-h-0 flex-1 pt-[var(--chrome-top-slack,0px)]">
+      {!snapshot.fullscreen && <ActivityRail tabs={snapshot.tabs} activeTab={activeTab} />}
       {vertical && settings && !snapshot.fullscreen ? (
         <VerticalTabs ref={sidebarRef} snapshot={snapshot} settings={settings} />
-      ) : null}
-      {showToolStrip && toolSide === "left" ? (
-        <ExtensionsToolbar ref={toolbarRef} side="left" activeTab={activeTab} settings={settings} />
       ) : null}
       <div id="browser-page-area" className="relative flex min-w-0 flex-1 items-center justify-center bg-zinc-950">
         {snapshot.fullscreen ? null : <PanelDock panels={snapshot.sidePanels} />}
@@ -101,9 +93,6 @@ export function BrowserBody({
         ) : null}
       </div>
       <div id="find-results-slot" className="contents" />
-      {showToolStrip && toolSide === "right" ? (
-        <ExtensionsToolbar ref={toolbarRef} side="right" activeTab={activeTab} settings={settings} />
-      ) : null}
     </div>
   );
 }

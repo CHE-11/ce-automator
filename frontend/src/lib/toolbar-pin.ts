@@ -1,6 +1,6 @@
-import type { DragEvent, MouseEvent } from "react";
+import type { MouseEvent } from "react";
 import type { BrowserSettings, ToolbarPlacement } from "../../../types/browser";
-import { BUILTIN_TOOLS, builtinTool } from "../built_in_extensions/builtin";
+import { BUILTIN_TOOLS } from "../built_in_extensions/builtin";
 import { openPopup, saveSettings } from "./browser-client";
 
 
@@ -23,30 +23,19 @@ export function toolbarOrder(saved: string[] | undefined, available: string[]) {
   return ordered;
 }
 
-/**
- * Primary shows next to the address bar. Secondary shows on the tools toolbar.
- * AB shows inside the address field, to the left of the bookmark star.
- * An id with no saved choice keeps the previous default: built-in tools on the tools toolbar,
- * and extensions plus address-bar tools on the address bar. An id in the hidden list stays unpinned.
- */
+/** Fold legacy secondary pins into the address row, keeping explicit unpins and in-field pins. */
 export function toolbarPlacement(settings: BrowserSettings | null, id: string): ToolbarPlacement {
   const saved = settings?.toolbarPlacements?.[id];
   if (saved) {
-    return { primary: !!saved.primary, secondary: !!saved.secondary, ab: !!saved.ab };
+    return { primary: !!saved.primary || !!saved.secondary, secondary: false, ab: !!saved.ab };
   }
   if (settings?.hiddenToolbarExtensions?.includes(id)) {
     return { primary: false, secondary: false, ab: false };
-  }
-  const tool = builtinTool(id);
-  if (tool && !tool.address) {
-    return { primary: false, secondary: true, ab: false };
   }
   return { primary: true, secondary: false, ab: false };
 }
 
 export type ToolbarSplit = {
-  /** Ids pinned to the tools toolbar, in saved order. */
-  tools: string[];
   /** Ids pinned next to the address bar, in saved order. */
   address: string[];
   /** Ids pinned inside the address field, to the left of the bookmark star. */
@@ -73,11 +62,10 @@ export function splitToolbar(settings: BrowserSettings | null): ToolbarSplit {
   const builtinIds = BUILTIN_TOOLS.map((tool) => tool.id).filter((id) => builtinToolEnabled(settings, id));
   const available = builtinIds.filter((id) => {
     const place = toolbarPlacement(settings, id);
-    return place.primary || place.secondary || place.ab;
+    return place.primary || place.ab;
   });
   const all = toolbarOrder(settings?.toolbarOrder, available);
   return {
-    tools: all.filter((id) => toolbarPlacement(settings, id).secondary),
     address: all.filter((id) => toolbarPlacement(settings, id).primary),
     ab: all.filter((id) => toolbarPlacement(settings, id).ab),
     all,
@@ -191,24 +179,6 @@ export function reorderToolbarAt(order: string[], visible: string[], from: strin
     return null;
   }
   return next;
-}
-
-export function toolbarDragHandlers(id: string, onMove: (from: string, to: string) => void) {
-  return {
-    draggable: true,
-    onDragStart: (event: DragEvent) => {
-      event.dataTransfer.effectAllowed = "move";
-      event.dataTransfer.setData("text/plain", id);
-    },
-    onDragOver: (event: DragEvent) => {
-      event.preventDefault();
-      event.dataTransfer.dropEffect = "move";
-    },
-    onDrop: (event: DragEvent) => {
-      event.preventDefault();
-      onMove(event.dataTransfer.getData("text/plain"), id);
-    },
-  };
 }
 
 export function saveToolbarPlacement(settings: BrowserSettings, id: string, placement: ToolbarPlacement) {

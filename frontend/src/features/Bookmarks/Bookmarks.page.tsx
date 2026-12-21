@@ -1,5 +1,4 @@
 import { BookmarkDivider } from "@/components/BookmarkDivider";
-import { CollectionChat } from "@/components/CollectionChat";
 import { bookmarkSummary } from "@/lib/bookmarkSummary";
 import { Button } from "@/components/Button";
 import { ContextMenu, ContextMenuItem, ContextMenuSeparator } from "@/components/ContextMenu";
@@ -328,11 +327,7 @@ export function BookmarksPage() {
 
   const rows = hits ? hits.map((hit) => hit.node) : (selected?.children ?? []);
 
-  const [results, setResults] = useState<{ tree: BookmarkTree | null; count: number | null } | null>(null);
-  const summary = useMemo(
-    () => bookmarkSummary(tree, results?.tree === tree ? results.count : null),
-    [tree, results],
-  );
+  const summary = useMemo(() => bookmarkSummary(tree), [tree]);
 
   useEffect(() => {
     setPicked([]);
@@ -702,6 +697,12 @@ export function BookmarksPage() {
           running={healthRunning}
           progress={healthProgress}
           report={health}
+          onClose={() => {
+            setHealth(null);
+            if (health && status === `Checked ${health.checked} links.`) {
+              setStatus(null);
+            }
+          }}
           onOpen={(url) => void createTab(url)}
           onDelete={(id) => {
             void deleteBookmark(id).then(() => {
@@ -1070,7 +1071,6 @@ export function BookmarksPage() {
           }}
         />
       ) : null}
-      <CollectionChat kind="Bookmarks" summary={summary} onResults={(count) => setResults({ tree, count })} />
     </div>
   );
 }
@@ -1697,20 +1697,27 @@ function BookmarkHealthPanel({
   running,
   progress,
   report,
+  onClose,
   onOpen,
   onDelete,
 }: {
   running: boolean;
   progress: BookmarkHealthProgress | null;
   report: BookmarkHealthReport | null;
+  onClose: () => void;
   onOpen: (url: string) => void;
   onDelete: (id: string) => void;
 }) {
   const progressText = running && progress && progress.total > 0 ? `Checking ${Math.min(progress.done, progress.total)} of ${progress.total}` : running ? "Checking links" : "";
   return (
     <section id="bookmarks-page-health-panel" className="shrink-0 border-b border-zinc-800 px-3 py-3">
-      <div id="bookmarks-page-health-heading" className="text-xs font-medium text-zinc-300">
+      <div id="bookmarks-page-health-heading" className="flex items-center justify-between text-xs font-medium text-zinc-300">
         {progressText || "Link check"}
+        {report && !running ? (
+          <Button id="bookmarks-page-health-close" size="xs" variant="ghost" onClick={onClose}>
+            Close
+          </Button>
+        ) : null}
       </div>
       {report && report.duplicates.length === 0 && report.failed.length === 0 ? (
         <p id="bookmarks-page-health-clear" className="mt-2 text-xs text-zinc-500">

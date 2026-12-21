@@ -7,7 +7,6 @@ import { verticalDividerMetrics } from "@/lib/bookmark-divider";
 import { AddressBar } from "../AddressBar/AddressBar";
 import { BookmarksBar } from "../Bookmarks/BookmarksBar/BookmarksBar";
 import { TabStrip } from "../Tabs/TabStrip";
-import { ExtensionsToolbar } from "../Extensions/ExtensionsToolbar";
 
 
 type BrowserHeaderProps = {
@@ -19,10 +18,6 @@ type BrowserHeaderProps = {
   history: HistoryItem[];
   settings: BrowserSettings | null;
   showBookmarksBar: boolean;
-  /** Built-in tools in a row above the bookmarks bar. */
-  showToolsToolbar: boolean;
-  pendingToolbarHeight: number;
-  toolbarRef?: RefObject<HTMLElement | null>;
   /** The tab whose find session is open. Other tabs leave the bar hidden. */
   findTab: number | null;
   /** Bumped when that tab opens find, so the input focuses. */
@@ -45,9 +40,6 @@ export function BrowserHeader({
   history,
   settings,
   showBookmarksBar,
-  showToolsToolbar,
-  pendingToolbarHeight,
-  toolbarRef,
   findTab,
   findToken,
   findAllToken,
@@ -67,11 +59,6 @@ export function BrowserHeader({
         settings={settings}
         windowControls={vertical}
       />
-      {showToolsToolbar ? (
-        <ExtensionsToolbar ref={toolbarRef} side="top" activeTab={activeTab} settings={settings} />
-      ) : pendingToolbarHeight > 0 ? (
-        <div id="tools-toolbar-placeholder" aria-hidden className="shrink-0" style={{ height: pendingToolbarHeight }} />
-      ) : null}
       {showBookmarksBar ? (
         <BookmarksBar
           tree={bookmarks}

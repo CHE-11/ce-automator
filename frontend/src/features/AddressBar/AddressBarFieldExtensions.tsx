@@ -1,7 +1,7 @@
 import { useRef, useState, type DragEvent } from "react";
 import type { BrowserSettings, TabInfo } from "@type/browser";
 import { toolbarDropEdge, toolbarIndexAt } from "@/lib/toolbar-pin";
-import { ToolbarEntry } from "../Extensions/ExtensionsToolbar";
+import { ToolbarEntry } from "../Extensions/ToolbarEntry";
 
 type AddressBarFieldExtensionsProps = {
   fieldExtensions: string[];
@@ -77,7 +77,6 @@ export function AddressBarFieldExtensions({
           idPrefix="address-field"
           activeTab={activeTab}
           settings={settings}
-          labeled={false}
           toolbarIndex={index}
           dragging={dragging === id}
           drop={toolbarDropEdge(index, fieldExtensions.length, fromIndex, dropIndex)}

@@ -1,9 +1,8 @@
-import { PinPlacement } from "@/components/PinPlacement";
 import { Skeleton } from "@/components/Skeleton";
 import { Toggle } from "@/components/Toggle";
 import { cn } from "@/lib/cn";
 import { focusRing } from "@/lib/focus-ring";
-import { builtinToolEnabled, toolbarPlacement } from "@/lib/toolbar-pin";
+import { builtinToolEnabled } from "@/lib/toolbar-pin";
 import type { BrowserSettings, ToolbarPlacement } from "@type/browser";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { useState } from "react";
@@ -146,81 +145,73 @@ export function BuiltInExtensionsTable({
         </p>
       </div>
       <div id="extensions-table-wrap" className="overflow-x-auto">
-      <table id="extensions-table" className="w-full min-w-[52rem] table-fixed border-collapse text-left text-sm">
-        <thead id="extensions-table-head">
-          <tr id="extensions-table-head-row" className="border-b border-zinc-800 text-xs text-zinc-500">
-            <SortHeader id="extensions-table-name" label="Extension" column="name" sort={sort} onSort={(column) => setSort((current) => nextSort(current, column))} />
-            <SortHeader id="extensions-table-source" label="Source" column="source" sort={sort} onSort={(column) => setSort((current) => nextSort(current, column))} className="w-44" />
-            <th id="extensions-table-placement" className="w-28 px-3 py-2 font-medium">
-              Placement
-            </th>
-            <SortHeader id="extensions-table-enabled" label="Enabled" column="enabled" sort={sort} onSort={(column) => setSort((current) => nextSort(current, column))} className="w-28" />
-          </tr>
-        </thead>
-        <tbody id="extensions-table-body">
-          {!loaded
-            ? [0, 1, 2].map((index) => (
+        <table id="extensions-table" className="w-full min-w-[52rem] table-fixed border-collapse text-left text-sm">
+          <thead id="extensions-table-head">
+            <tr id="extensions-table-head-row" className="border-b border-zinc-800 text-xs text-zinc-500">
+              <SortHeader id="extensions-table-name" label="Extension" column="name" sort={sort} onSort={(column) => setSort((current) => nextSort(current, column))} />
+              <SortHeader id="extensions-table-source" label="Source" column="source" sort={sort} onSort={(column) => setSort((current) => nextSort(current, column))} className="w-44" />
+              <th id="extensions-table-placement" className="w-28 px-3 py-2 font-medium">
+                Placement
+              </th>
+              <SortHeader id="extensions-table-enabled" label="Enabled" column="enabled" sort={sort} onSort={(column) => setSort((current) => nextSort(current, column))} className="w-28" />
+            </tr>
+          </thead>
+          <tbody id="extensions-table-body">
+            {!loaded
+              ? [0, 1, 2].map((index) => (
                 <tr id={`extensions-table-loading-${index}`} key={`loading-${index}`} className="border-t border-zinc-800">
                   <td id={`extensions-table-loading-${index}-cell`} colSpan={4} className="px-3 py-2">
                     <Skeleton id={`extensions-table-loading-${index}-bar`} className="h-10 rounded-md" />
                   </td>
                 </tr>
               ))
-            : null}
-          {list.map((row) => {
-            const domId = `extension-${row.id}`;
-            const Icon = row.builtinIcon;
-            return (
-              <tr id={domId} key={row.id} className={cn("border-t border-zinc-800", !row.enabled && "opacity-70")}>
-                <td id={`${domId}-name`} className="px-3 py-2.5">
-                  <div id={`${domId}-identity`} className="flex items-center gap-3">
+              : null}
+            {list.map((row) => {
+              const domId = `extension-${row.id}`;
+              const Icon = row.builtinIcon;
+              return (
+                <tr id={domId} key={row.id} className={cn("border-t border-zinc-800", !row.enabled && "opacity-70")}>
+                  <td id={`${domId}-name`} className="px-3 py-2.5">
+                    <div id={`${domId}-identity`} className="flex items-center gap-3">
                       <Icon id={`${domId}-icon`} className="size-8 shrink-0 text-zinc-300" aria-hidden />
-                    <div id={`${domId}-text`} className="min-w-0">
-                      <p id={`${domId}-title`} className="truncate font-medium text-zinc-100">
-                        {row.name}
-                      </p>
-                      <p id={`${domId}-description`} className="whitespace-normal text-xs text-zinc-400">
-                        {row.description}
-                      </p>
+                      <div id={`${domId}-text`} className="min-w-0">
+                        <p id={`${domId}-title`} className="truncate font-medium text-zinc-100">
+                          {row.name}
+                        </p>
+                        <p id={`${domId}-description`} className="whitespace-normal text-xs text-zinc-400">
+                          {row.description}
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                </td>
-                <td id={`${domId}-source`} className="px-3 py-2.5">
-                  <div id={`${domId}-flags`} className="flex flex-wrap gap-1">
-                    {row.flags.map((flag) => (
-                      <span
-                        id={`${domId}-flag-${flag.key}`}
-                        key={flag.key}
-                        title={flagTitle(flag.key)}
-                        className={cn("inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium ring-1", flag.className)}
-                      >
-                        {flag.label}
-                      </span>
-                    ))}
-                  </div>
-                </td>
-                <td id={`${domId}-placement`} className="px-3 py-2.5">
-                  <PinPlacement
-                    id={`${domId}-pin`}
-                    placement={toolbarPlacement(settings, row.id)}
-                    disabled={!settings}
-                    onChange={(placement) => onPlacement(row.id, placement)}
-                  />
-                </td>
-                <td id={`${domId}-enabled`} className="px-3 py-2.5 align-middle">
-                  <Toggle
-                    id={`${domId}-toggle`}
-                    checked={row.enabled}
-                    disabled={!settings}
-                    title={row.enabled ? "Disable" : "Enable"}
-                    onChange={(enabled) => onEnabled(row.id, enabled)}
-                  />
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+                  </td>
+                  <td id={`${domId}-source`} className="px-3 py-2.5">
+                    <div id={`${domId}-flags`} className="flex flex-wrap gap-1">
+                      {row.flags.map((flag) => (
+                        <span
+                          id={`${domId}-flag-${flag.key}`}
+                          key={flag.key}
+                          title={flagTitle(flag.key)}
+                          className={cn("inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium ring-1", flag.className)}
+                        >
+                          {flag.label}
+                        </span>
+                      ))}
+                    </div>
+                  </td>
+                  <td id={`${domId}-enabled`} className="px-3 py-2.5 align-middle">
+                    <Toggle
+                      id={`${domId}-toggle`}
+                      checked={row.enabled}
+                      disabled={!settings}
+                      title={row.enabled ? "Disable" : "Enable"}
+                      onChange={(enabled) => onEnabled(row.id, enabled)}
+                    />
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
       </div>
     </section>
   );

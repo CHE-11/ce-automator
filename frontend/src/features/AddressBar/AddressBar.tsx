@@ -1094,7 +1094,8 @@ export function AddressBar({ snapshot, bookmarks, downloads, history, settings, 
     return total > 0 ? Math.min(1, received / total) : null;
   }, [activeDownloads]);
 
-  const { address: addressExtensions, ab: fieldExtensions, tools: secondaryExtensions, all: toolbarOrderIds } = splitToolbar(settings);
+  const { address, ab: fieldExtensions, all: toolbarOrderIds } = splitToolbar(settings);
+  const addressExtensions = settings?.showToolsToolbar === false ? [] : address;
   const moveToolbar = (visible: string[], from: string, dropIndex: number) => {
     if (!settings) {
       return;
@@ -1412,8 +1413,7 @@ export function AddressBar({ snapshot, bookmarks, downloads, history, settings, 
           action={extensionAction}
           settings={settings}
           activeTab={activeTab}
-          pinned={addressExtensions.includes(extensionAction.id) || fieldExtensions.includes(extensionAction.id) ||
-            (settings?.showToolsToolbar !== false && secondaryExtensions.includes(extensionAction.id))}
+          pinned={addressExtensions.includes(extensionAction.id) || fieldExtensions.includes(extensionAction.id)}
         />
       )}
       <div
@@ -1423,7 +1423,6 @@ export function AddressBar({ snapshot, bookmarks, downloads, history, settings, 
       >
         <AddressBarExtensions
           addressExtensions={addressExtensions}
-          hasSecondaryExtensions={secondaryExtensions.length > 0}
           activeTab={activeTab}
           settings={settings}
           onMove={(from, dropIndex) => moveToolbar(addressExtensions, from, dropIndex)}

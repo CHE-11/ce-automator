@@ -6,7 +6,6 @@ mod answer;
 mod automation;
 mod backdrop;
 mod bookmark_health;
-mod bookmark_chat;
 mod bookmarks;
 mod browsers;
 mod capture;
@@ -817,16 +816,6 @@ async fn show_saved_file(path: String) -> Result<(), String> {
 #[tauri::command]
 fn list_bookmarks(app: AppHandle) -> BookmarkTree {
     bookmarks::tree(&app)
-}
-
-#[tauri::command]
-async fn ask_bookmarks(
-    app: AppHandle,
-    question: String,
-    history: String,
-    model: String,
-) -> Result<bookmark_chat::Answer, String> {
-    blocking(move || bookmark_chat::ask(&app, &question, &history, &model)).await
 }
 
 #[tauri::command]
@@ -3225,7 +3214,6 @@ pub fn run() {
             open_saved_file,
             show_saved_file,
             list_bookmarks,
-            ask_bookmarks,
             add_bookmark,
             update_bookmark,
             duplicate_bookmark,

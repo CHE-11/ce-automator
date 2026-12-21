@@ -1,9 +1,7 @@
 import { IconButton } from "@/components/IconButton";
-import { PinPlacement } from "@/components/PinPlacement";
 import { PopupFrame } from "@/components/PopupFrame";
 import { Toggle } from "@/components/Toggle";
 import { BUILTIN_TOOLS } from "@/built_in_extensions/builtin";
-import { ExtensionsToolbarSideControl } from "@/features/Extensions/ExtensionsToolbarSideControl";
 import {
   closePopup,
   createTab,
@@ -13,9 +11,8 @@ import {
 import { cn } from "@/lib/cn";
 import { focusRing } from "@/lib/focus-ring";
 import { builtinToolEnabled, saveBuiltinEnabled, saveToolbarPlacement, toolbarPlacement } from "@/lib/toolbar-pin";
-import { toolbarSide, toolbarSidePatch } from "@/lib/toolbar-side";
 import { useSettingsState } from "@/lib/use-browser";
-import type { BrowserSettings, ToolbarPlacement, ToolbarSide } from "@type/browser";
+import type { BrowserSettings, ToolbarPlacement } from "@type/browser";
 import { ExternalLink, Puzzle, SquareArrowOutUpRight, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -46,18 +43,6 @@ export function AddressBarExtensionPopover() {
   const openExtensionsPage = () => {
     void createTab("ce://extensions");
     void closePopup();
-  };
-
-  const setToolbarSide = (side: ToolbarSide) => {
-    if (settings) {
-      fail(saveSettings({ ...settings, ...toolbarSidePatch(side) }));
-    }
-  };
-
-  const setToolbarLabels = (verticalToolbarLabels: boolean) => {
-    if (settings) {
-      fail(saveSettings({ ...settings, verticalToolbarLabels }));
-    }
   };
 
   return (
@@ -114,65 +99,29 @@ export function AddressBarExtensionPopover() {
             <Empty id="address-extension-popover-builtin-empty" text="No matching built-in extensions." />
           ) : (
             builtinItems.map((tool) => (
-                <BuiltinRow
-                  key={tool.id}
-                  tool={tool}
-                  settings={settings}
-                  onPlacement={setPlacement}
-                  onEnabled={(enabled) => settings && fail(saveBuiltinEnabled(settings, tool.id, enabled))}
-                />
-              ),
+              <BuiltinRow
+                key={tool.id}
+                tool={tool}
+                settings={settings}
+                onPlacement={setPlacement}
+                onEnabled={(enabled) => settings && fail(saveBuiltinEnabled(settings, tool.id, enabled))}
+              />
+            ),
             )
           )}
         </Section>
       </div>
 
-      <section id="address-extension-popover-toolbar" className="flex flex-col gap-3 border-t border-zinc-800 px-3 py-2.5">
-        <div id="address-extension-popover-toolbar-heading">
-          <h3 id="address-extension-popover-toolbar-title" className="text-sm font-medium">
-            Toolbar
-          </h3>
-          <p id="address-extension-popover-toolbar-hint" className="mt-0.5 text-xs text-zinc-400">
-            <kbd id="address-extension-popover-toolbar-shortcut" className="font-sans text-zinc-300">
-              Ctrl+Shift+T
-            </kbd>{" "}
-            shows or hides it.
-          </p>
-        </div>
-        <div id="address-extension-popover-toolbar-layout" className="flex items-center justify-between gap-3">
-          <div id="address-extension-popover-toolbar-layout-text" className="min-w-0">
-            <p id="address-extension-popover-toolbar-layout-label" className="text-sm">
-              Side
-            </p>
-            <p id="address-extension-popover-toolbar-layout-hint" className="text-xs text-zinc-400">
-              Top sits above the bookmarks bar. Right, left and bottom sit on that edge of the page.
-            </p>
-          </div>
-          <ExtensionsToolbarSideControl
-            id="address-extension-popover-toolbar-side"
-            value={toolbarSide(settings)}
-            disabled={!settings}
-            onChange={setToolbarSide}
-          />
-        </div>
-        <div id="address-extension-popover-toolbar-labels" className="flex items-center justify-between gap-3">
-          <div id="address-extension-popover-toolbar-labels-text" className="min-w-0">
-            <p id="address-extension-popover-toolbar-labels-label" className="text-sm">
-              Show labels
-            </p>
-            <p id="address-extension-popover-toolbar-labels-hint" className="text-xs text-zinc-400">
-              A short name under each icon.
-            </p>
-          </div>
-          <Toggle
-            id="address-extension-popover-toolbar-labels-toggle"
-            aria-labelledby="address-extension-popover-toolbar-labels-label"
-            checked={settings?.verticalToolbarLabels ?? false}
-            disabled={!settings}
-            onChange={setToolbarLabels}
-          />
-        </div>
-      </section>
+      <div id="address-extension-visibility" className="flex items-center justify-between border-t border-zinc-800 px-3 py-2.5">
+        <span id="address-extension-visibility-label" className="text-sm">Show extension icons (Ctrl+Shift+T)</span>
+        <Toggle
+          id="address-extension-visibility-toggle"
+          aria-labelledby="address-extension-visibility-label"
+          checked={settings?.showToolsToolbar !== false}
+          disabled={!settings}
+          onChange={(showToolsToolbar) => settings && fail(saveSettings({ ...settings, showToolsToolbar }))}
+        />
+      </div>
 
       <div id="address-extension-popover-footer" className="border-t border-zinc-800">
         <button
@@ -224,9 +173,6 @@ function Row({
   detail,
   enabled,
   icon,
-  placement,
-  placementDisabled,
-  onPlacement,
   enabledDisabled,
   onEnabled,
   actions,
@@ -261,13 +207,6 @@ function Row({
         {name}
         {storeName && <span id={`${id}-store`} className="block text-[10px] text-zinc-400">{storeName}</span>}
       </button>
-      {placement ? (
-        <PinPlacement id={`${id}-pin`} placement={placement} disabled={placementDisabled} onChange={onPlacement} />
-      ) : (
-        <span id={`${id}-pin-none`} className="text-[10px] text-zinc-600">
-          —
-        </span>
-      )}
       {paused ? <span className="text-xs text-amber-300">Paused</span> : (
         <>
           {actions}
@@ -308,4 +247,3 @@ function BuiltinRow({
     />
   );
 }
-

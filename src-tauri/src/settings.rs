@@ -630,7 +630,7 @@ pub struct BrowserSettings {
     /// An older file uses this until `toolbar_side` is set.
     #[serde(default = "default_true")]
     pub vertical_toolbar: bool,
-    /// `top`, `right`, `bottom` or `left`. Empty on an older file, which still uses `vertical_toolbar`.
+    /// `top` or `right`. Empty on an older file, which still uses `vertical_toolbar`.
     #[serde(default)]
     pub toolbar_side: String,
     /// Short names under icons on the tools toolbar.
@@ -1734,7 +1734,7 @@ impl BrowserSettings {
         self.disabled_builtin_tools =
             toolbar_hidden(&self.disabled_builtin_tools);
         self.toolbar_side = normalize_toolbar_side(&self.toolbar_side, self.vertical_toolbar);
-        self.vertical_toolbar = self.toolbar_side == "left" || self.toolbar_side == "right";
+        self.vertical_toolbar = self.toolbar_side == "right";
         self.migrate_ai_provider();
         if hotkey_blank(&self.summon_hotkey) {
             self.summon_hotkey = default_hotkey();
@@ -2822,7 +2822,8 @@ const BUILTIN_TOOLS: [&str; 14] = [
 
 fn normalize_toolbar_side(side: &str, vertical_toolbar: bool) -> String {
     match side {
-        "top" | "right" | "bottom" | "left" => side.to_string(),
+        "top" | "bottom" => "top".to_string(),
+        "right" | "left" => "right".to_string(),
         _ if vertical_toolbar => "right".to_string(),
         _ => "top".to_string(),
     }
@@ -3106,7 +3107,7 @@ mod tests {
 
 
     #[test]
-    fn toolbar_side_keeps_an_older_top_bar_and_accepts_every_edge() {
+    fn toolbar_side_keeps_an_older_top_bar_and_migrates_retired_edges() {
         let top: super::BrowserSettings =
             serde_json::from_str(r#"{"verticalToolbar":false}"#).expect("settings parse");
         let top = top.normalize();
@@ -3117,12 +3118,16 @@ mod tests {
             serde_json::from_str(r#"{"toolbarSide":"bottom","verticalToolbar":true}"#)
                 .expect("settings parse");
         let bottom = bottom.normalize();
-        assert_eq!(bottom.toolbar_side, "bottom");
+        assert_eq!(bottom.toolbar_side, "top");
         assert!(!bottom.vertical_toolbar);
 
         let left: super::BrowserSettings =
-            serde_json::from_str(r#"{"toolbarSide":"sideways"}"#).expect("settings parse");
-        assert_eq!(left.normalize().toolbar_side, "right");
+            serde_json::from_str(r#"{"toolbarSide":"left","verticalToolbar":false}"#)
+                .expect("settings parse");
+        let left = left.normalize();
+        assert_eq!(left.toolbar_side, "right");
+        assert!(left.vertical_toolbar);
+        assert_eq!(super::normalize_toolbar_side("sideways", true), "right");
     }
 
     #[test]

@@ -65,7 +65,6 @@ import type {
   AiKeyStatus,
   BackdropSupport,
   BookmarkClipboard,
-  BookmarkChatAnswer,
   BookmarkNode,
   BookmarkSort,
   ExternalBrowser,
@@ -452,10 +451,6 @@ export function copyText(text: string) {
 /** The text on the Windows clipboard. Rejects when it holds no text. */
 export function clipboardText() {
   return invoke<string>("clipboard_text");
-}
-
-export function askBookmarks(question: string, history: string, model: string) {
-  return invoke<BookmarkChatAnswer>("ask_bookmarks", { question, history, model });
 }
 
 export function showNotice(message: string) {
@@ -853,7 +848,7 @@ function popupTarget(element: HTMLElement) {
   if (visiblePopupTarget(target)) return target;
 
   // Editing in a narrow window can hide both the actions and their overflow button.
-  if (current.closest("#address-bar, #tools-toolbar") || current.id.startsWith("address-")) {
+  if (current.closest("#address-bar") || current.id.startsWith("address-")) {
     return ["address-overflow", "address-menu", "address-field"]
       .map((id) => document.getElementById(id))
       .find(visiblePopupTarget);
@@ -872,9 +867,6 @@ function anchorRect(anchor: PopupAnchor): PopupRect {
 
 function defaultPlacement(anchor: PopupAnchor, rect: PopupRect): PopupPlacement {
   if (anchor instanceof HTMLElement) {
-    const side = anchor.closest("#tools-toolbar")?.getAttribute("data-side");
-    if (side === "left") return "right-start";
-    if (side === "right") return "left-start";
     return "bottom-end";
   }
   return rect.width || rect.height ? "bottom-end" : "point";

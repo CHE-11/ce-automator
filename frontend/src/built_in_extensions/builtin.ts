@@ -21,8 +21,6 @@ export type BuiltinTool = {
   name: string;
   description: string;
   icon: LucideIcon;
-  /** Defaults to the address bar. Other tools default to the tools toolbar. */
-  address?: boolean;
   /** Works with no website open. The command palette lists it even when no tab is active. */
   anywhere?: boolean;
   /** Developer tool. It is listed with the other built-in tools and runs in dev and release builds. */

@@ -621,11 +621,6 @@ export type PopupChange = {
   params: string | null;
 };
 
-export type BookmarkChatAnswer = {
-  text: string;
-  resultCount: number;
-};
-
 export type BookmarkNode = {
   id: string;
   title: string;
@@ -717,8 +712,8 @@ export type FileHandler = {
   native: boolean;
 };
 
-/** Edge of the window where the tools toolbar sits. */
-export type ToolbarSide = "top" | "right" | "bottom" | "left";
+/** Legacy toolbar edge retained for saved profiles. */
+export type ToolbarSide = "top" | "right";
 
 /** Where folders and bookmarks sit on the bookmarks bar. */
 export type BookmarksBarAlign = "left" | "center" | "right";
@@ -741,7 +736,7 @@ export type BookmarkDividerShape = "square" | "round" | "pill";
 /** Default pin for one built-in tool. A profile records this when it has no choice of its own yet. */
 export type BuiltinToolbarSeed = {
   id: string;
-  /** Shown next to the address bar when this profile has not saved a pin. Otherwise the tools toolbar. */
+  /** New tools default to the address row. */
   address: boolean;
 };
 
@@ -749,7 +744,7 @@ export type BuiltinToolbarSeed = {
 export type ToolbarPlacement = {
   /** Shown next to the address bar. */
   primary: boolean;
-  /** Shown on the tools toolbar. */
+  /** Legacy secondary pins are displayed as primary pins. */
   secondary: boolean;
   /** Shown inside the address field, to the left of the bookmark star. */
   ab: boolean;
@@ -865,7 +860,7 @@ export type BrowserSettings = {
   pageMarkdown: PageMarkdownSettings;
   /** Extension ids left off the toolbars. Empty means every enabled extension stays pinned. */
   hiddenToolbarExtensions: string[];
-  /** Explicit pins. A missing id keeps the old default: built-in tools on the tools toolbar, extensions on the address bar. */
+  /** Tools without a saved pin default to the address row unless explicitly hidden. */
   toolbarPlacements: Record<string, ToolbarPlacement>;
   /** Order of pinned toolbar icons. Empty keeps the built-in order, then extensions. */
   toolbarOrder: string[];
@@ -876,13 +871,13 @@ export type BrowserSettings = {
    * An older file omits this. A dev build leaves Debug HUD on. A release build turns it off until it is enabled.
    */
   devToolsSettled: boolean;
-  /** Built-in tools sit on the right. Off lays that toolbar out above the bookmarks bar. */
+  /** Legacy toolbar orientation retained for saved profiles. */
   verticalToolbar: boolean;
   /** Edge where the tools toolbar sits. Empty until an older file is read, which uses `verticalToolbar`. */
   toolbarSide: ToolbarSide | "";
-  /** Short names under icons on the tools toolbar. */
+  /** Legacy toolbar label preference. */
   verticalToolbarLabels: boolean;
-  /** The tools toolbar is visible. Ctrl+Shift+T toggles it. */
+  /** Ctrl+Shift+T toggles the pinned icons beside the address field. */
   showToolsToolbar: boolean;
   /** Tint the active tab and address bar from the site's color. */
   siteAccent: boolean;
