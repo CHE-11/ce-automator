@@ -159,7 +159,8 @@ pub fn guard(
     dispatch: impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static,
 ) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
     move |invoke| {
-        if minimal() && !allows_command(invoke.message.command()) {
+        if (active() && invoke.message.command().starts_with("steps_"))
+            || (minimal() && !allows_command(invoke.message.command())) {
             invoke.resolver.reject("Unavailable in Guest");
             return true;
         }
@@ -224,14 +225,14 @@ mod tests {
 
     #[test]
     fn guest_surface_is_opt_in() {
-        for name in ["pin_tab", "add_bookmark", "create_group",
+        for name in ["steps_start", "steps_library", "steps_image", "steps_export", "pin_tab", "add_bookmark", "create_group",
                      "list_extensions", "install_extension", "save_settings", "open_profile"] {
             assert!(!allows_command(name), "{name}");
         }
         for name in ["create_tab", "list_downloads", "answer_permission", "print_guest_tab"] {
             assert!(allows_command(name), "{name}");
         }
-        for name in ["history", "settings", "extensions", "bookmarks", "agent", "popup/host"] {
+        for name in ["steps-recorder", "steps-controls", "history", "settings", "extensions", "bookmarks", "agent", "popup/host"] {
             assert_eq!(page(name), "newtab");
             assert!(!allows_popup(name));
         }

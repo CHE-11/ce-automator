@@ -58,6 +58,8 @@ mod storage;
 mod sync;
 mod sync_conflicts;
 mod system;
+mod steps;
+mod screen_capture;
 mod tab_sleep;
 mod tabs;
 mod thumbnails;
@@ -2971,6 +2973,7 @@ pub fn run() {
             #[cfg(debug_assertions)]
             crate::debug::performance::mark("system");
             if !guest::minimal() {
+                if !guest::active() { handle.manage(steps::Steps::start(handle.clone())); }
                 automation::desktop_hud::start(&handle);
             }
             update::start(&handle);
@@ -3111,6 +3114,27 @@ pub fn run() {
             }
         })
         .invoke_handler(guest::guard(tauri::generate_handler![
+            steps::commands::steps_state,
+            steps::commands::steps_save,
+            steps::commands::steps_start,
+            steps::commands::steps_stop,
+            steps::commands::steps_pause,
+            steps::commands::steps_resume,
+            steps::commands::steps_status,
+            steps::commands::steps_set_mask,
+            steps::commands::steps_add_comment,
+            steps::commands::steps_add_screenshot,
+            steps::commands::steps_controls_mode,
+            steps::commands::steps_library,
+            steps::commands::steps_session,
+            steps::commands::steps_update_session,
+            steps::commands::steps_rename,
+            steps::commands::steps_insert_comment,
+            steps::commands::steps_delete,
+            steps::commands::steps_image,
+            steps::commands::steps_targets,
+            steps::commands::steps_export,
+            steps::commands::steps_copy_text,
             profile_mode,
             print_guest_tab,
             list_tabs,
@@ -3496,6 +3520,7 @@ pub fn run() {
         .run(|_app, event| match event {
             tauri::RunEvent::ExitRequested { .. } => force_quit::arm_exit_deadline(),
             tauri::RunEvent::Exit => {
+                steps::abandon();
                 force_quit::arm_exit_deadline();
                 guest::cleanup();
             }

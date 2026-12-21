@@ -1,6 +1,6 @@
 [package]
 name = "ce-automator"
-version = "0.0.2"
+version = "0.0.3"
 description = "Tabbed WebView2 browser"
 authors = ["you"]
 edition = "2024"
@@ -42,8 +42,10 @@ zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 [target.'cfg(windows)'.dependencies]
 cef = { version = "158", optional = true }
 webview2-com = "0.39"
+winreg = "0.56"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common", "Win32_Media_MediaFoundation",
     "Win32_Security_Cryptography",
     "Win32_System_Com",
     "Win32_System_LibraryLoader",

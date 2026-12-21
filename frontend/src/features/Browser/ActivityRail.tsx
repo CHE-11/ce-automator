@@ -1,13 +1,14 @@
-import { Globe, Settings } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { Footprints, Globe, Settings } from "lucide-react";
+import { useEffect, useEffectEvent, useRef } from "react";
 import type { TabInfo } from "@type/browser";
-import { activateTab, createTab } from "@/lib/browser-client";
+import { activateTab, createTab, onStepsSaved } from "@/lib/browser-client";
 import { cn } from "@/lib/cn";
 import { focusRing } from "@/lib/focus-ring";
 
 function activity(tab?: TabInfo) {
   const page = tab?.url.split(/[?#]/)[0];
   if (page === "ce://agent") return "agent";
+  if (page === "ce://steps-recorder") return "steps-recorder";
   if (page === "ce://settings") return "settings";
   return "browser";
 }
@@ -18,6 +19,18 @@ export function ActivityRail({ tabs, activeTab }: { tabs: TabInfo[]; activeTab?:
   useEffect(() => {
     if (activeTab && current === "browser") lastBrowser.current = activeTab.id;
   }, [activeTab, current]);
+
+  const showSavedRecording = useEffectEvent(() => select("steps-recorder"));
+  useEffect(() => {
+    let disposed = false;
+    const subscription = onStepsSaved(() => {
+      if (!disposed) showSavedRecording();
+    });
+    return () => {
+      disposed = true;
+      void subscription.then(unlisten => unlisten());
+    };
+  }, []);
 
   function select(target: ReturnType<typeof activity>) {
     if (target === "agent" && current === "agent") target = "browser";
@@ -33,6 +46,7 @@ export function ActivityRail({ tabs, activeTab }: { tabs: TabInfo[]; activeTab?:
       {([
         ["agent", "Agent", null],
         ["browser", "Browser", Globe],
+        ["steps-recorder", "Steps Recorder", Footprints],
         ["settings", "Settings", Settings],
       ] as const).map(([id, label, Icon]) => (
         <button

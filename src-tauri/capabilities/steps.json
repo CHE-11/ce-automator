@@ -1,0 +1,10 @@
+{
+  "identifier": "steps-controls",
+  "description": "Local recorder overlay events",
+  "windows": [
+    "steps-controls"
+  ],
+  "permissions": [
+    "core:event:default"
+  ]
+}

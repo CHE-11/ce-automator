@@ -12,6 +12,8 @@ import { PanelSurface } from "./components/PanelDock";
 import { BrowserPage } from "./features/Browser/Browser.page";
 import "./index.css";
 
+const StepsRecorderPage = lazy(() => import("./features/StepsRecorder/StepsRecorder.page").then(m => ({ default: m.StepsRecorderPage })));
+const StepsControls = lazy(() => import("./features/StepsRecorder/StepsControls").then(m => ({ default: m.StepsControls })));
 const AgentPage = lazy(() => import("./built_in_extensions/agent/Agent.page").then((module) => ({ default: module.AgentPage })));
 const AgentPanelPage = lazy(() => import("./built_in_extensions/agent/AgentPanel.page").then((module) => ({ default: module.AgentPanelPage })));
 const DesktopHudPage = lazy(() => import("./built_in_extensions/agent/DesktopHud.page").then((module) => ({ default: module.DesktopHudPage })));
@@ -103,6 +105,10 @@ function App() {
       return <CaptureEditorPage />;
     case "whats-new":
       return <WhatsNewPage params={route.params} />;
+    case "steps-recorder":
+      return <StepsRecorderPage />;
+    case "steps-controls":
+      return <StepsControls />;
     case "agent":
       return <AgentPage params={route.params} />;
     case "agent-panel":

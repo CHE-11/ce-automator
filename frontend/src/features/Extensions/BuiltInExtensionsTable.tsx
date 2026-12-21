@@ -123,7 +123,6 @@ function SortHeader({
 export function BuiltInExtensionsTable({
   loaded,
   settings,
-  onPlacement,
   onEnabled,
 }: {
   loaded: boolean;
