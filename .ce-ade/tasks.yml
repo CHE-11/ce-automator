@@ -1,0 +1,51 @@
+# Each task is a name, a shell command, and a color.
+# Set statusBar: true to keep that task on the status bar.
+# MCP servers for this project go in mcp.json next to this file.
+
+"Install Deps":
+  command: "pnpm install"
+  color: "#8fbce1"
+
+"Run Dev Hidden":
+  command: "pnpm tauri dev"
+  detail: "Default for agent testing. Inspect the hidden app with Passage. Reuse either active dev task."
+  options:
+    env:
+      CE_AUTOMATOR_DEV_HIDDEN: "1"
+  presentation:
+    reveal: silent
+  isBackground: true
+  readyPattern: "passage: listening"
+  mcpServer: "ce-automator"
+
+"Run Dev":
+  command: "pnpm tauri dev"
+  color: "#cef413"
+
+"Typescript Check":
+  command: "pnpm ts:check"
+  color: "#16c498"
+
+"Build":
+  command: "pnpm build:exe"
+  color: "#35f835"
+
+"Cargo Audit":
+  command: |
+    cd src-tauri
+    cargo audit --file "Cargo.lock"
+  color: "#ffb22d"
+
+"Cargo Clean":
+  command: |
+    cd src-tauri
+    cargo clean
+  color: "#ff0202"
+
+"Check":
+  command: "pnpm ts:check"
+  color: "#16c498"
+
+"Bump":
+  command: "pnpm version:bump"
+  color: "#c49816"

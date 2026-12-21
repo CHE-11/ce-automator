@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "ce-automator": {
+      "command": "node",
+      "args": [
+        "mcp/dev-server.mjs"
+      ]
+    }
+  }
+}

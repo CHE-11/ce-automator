@@ -1,0 +1,105 @@
+[package]
+name = "ce-automator"
+version = "0.0.1"
+description = "Tabbed WebView2 browser"
+authors = ["you"]
+edition = "2024"
+publish = false
+
+# Comparison build only. Remote http(s) tabs use CEF instead of WebView2.
+# Windows CEF here has no renderer sandbox (same limitation as Tauri 3
+# tauri-runtime-cef). Do not make this the default `pnpm tauri dev` path.
+[features]
+page-engine-cef = ["dep:cef"]
+
+[lib]
+name = "ce_automator_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+aes-gcm = "0.10"
+argon2 = "0.5"
+base64 = "0.22"
+image = { version = "0.25.9", default-features = false, features = ["png", "jpeg", "gif", "bmp", "ico", "webp"] }
+psl = "2"
+rand = "0.8"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+serde_json = "1"
+tauri = { version = ">=2.12.5, <2.13", features = ["image-ico", "image-png", "devtools", "unstable", "tray-icon"] }
+tauri-plugin-dialog = ">=2.8.4, <2.9"
+tauri-plugin-updater = ">=2.14.1, <2.15"
+url = "2"
+tiny_http = "0.12"
+ureq = "2"
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
+
+# webview2-com and windows must match the versions wry is built against, or the
+# WebView2 interface types will not line up with `PlatformWebview::controller()`.
+[target.'cfg(windows)'.dependencies]
+cef = { version = "158", optional = true }
+webview2-com = "0.39"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Console",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_Devices_FunctionDiscovery",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_NetworkManagement_WiFi",
+    "Win32_Networking_WinSock",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_Storage",
+    "Win32_Storage_FileSystem",
+    "Win32_Storage_Xps",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Foundation",
+    "UI_Notifications",
+    "Data_Xml_Dom",
+    "Media_Ocr",
+    "Graphics_Imaging",
+    "Win32_System_WinRT",
+    "Storage_Streams",
+] }
+windows-core = "0.62"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+panic = "abort"
+strip = true
+
+# Wry's WebView2 IPC bridge installs a permanent global named `ipc`. Google Sheets
+# declares that same name, so the spreadsheet fails to parse until the property is
+# configurable. `vendor/wry` is wry 0.57.0 with that change. It also skips the
+# first navigation for `about:blank#ce-new-window` so a NewWindowRequested target
+# can commit its own document, and it leaves non-invoke postMessage traffic out
+# of Tauri's IPC parser so pages do not log `missing field cmd`.
+[patch.crates-io]
+wry = { path = "vendor/wry" }

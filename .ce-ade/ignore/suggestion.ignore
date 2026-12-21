@@ -1,0 +1,2 @@
+# Disable inline suggestions in matching files.
+# *.generated.ts

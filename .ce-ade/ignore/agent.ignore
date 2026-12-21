@@ -1,0 +1,2 @@
+# Block agent access to matching paths. One pattern per line.
+# .env

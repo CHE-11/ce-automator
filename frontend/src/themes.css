@@ -1,0 +1,1473 @@
+/* Shade numbers are roles. 950 is the page, 900 is a raised surface, 100 is primary text. */
+
+html[data-theme="dracula"][data-mode="dark"] {
+  --app-zinc-50: #ffffff;
+  --app-zinc-100: #f8f8f2;
+  --app-zinc-200: #f8f8f2;
+  --app-zinc-300: #e2e2dc;
+  --app-zinc-400: #bfc0c8;
+  --app-zinc-500: #8b8da3;
+  --app-zinc-600: #6272a4;
+  --app-zinc-700: #555872;
+  --app-zinc-800: #44475a;
+  --app-zinc-900: #343746;
+  --app-zinc-950: #282a36;
+  --app-sky-300: #d4b8fb;
+  --app-sky-400: #bd93f9;
+  --app-sky-500: #9a78e0;
+  --app-sky-600: #6d4eb2;
+  --app-sky-800: #5b3f96;
+  --app-sky-950: #2a2044;
+  --app-violet-100: #ffd6ea;
+  --app-violet-200: #ffc0dd;
+  --app-violet-300: #ff79c0;
+  --app-violet-500: #ff79c0;
+  --app-violet-600: #b04380;
+  --app-violet-700: #d468a4;
+  --app-violet-800: #a8447c;
+  --app-violet-900: #4a2840;
+  --app-violet-950: #321828;
+  --app-emerald-300: #b6ffc8;
+  --app-emerald-400: #50fa7b;
+  --app-emerald-500: #3ad468;
+  --app-emerald-600: #28a84c;
+  --app-emerald-950: #14301c;
+  --app-amber-200: #fff6c4;
+  --app-amber-300: #f1fa8c;
+  --app-amber-400: #ffb86c;
+  --app-amber-900: #6a5424;
+  --app-amber-950: #2e2614;
+  --app-red-300: #ffb0b0;
+  --app-red-400: #ff5555;
+  --app-red-500: #ff6b6b;
+  --app-red-600: #e04545;
+  --app-red-900: #7a3030;
+  --app-red-950: #3a1618;
+}
+
+html[data-theme="dracula"][data-mode="light"] {
+  --app-zinc-50: #1a1b22;
+  --app-zinc-100: #282a36;
+  --app-zinc-200: #282a36;
+  --app-zinc-300: #383844;
+  --app-zinc-400: #4e4e5c;
+  --app-zinc-500: #6e6e7a;
+  --app-zinc-600: #b4b4aa;
+  --app-zinc-700: #d4d4ca;
+  --app-zinc-800: #e4e4dc;
+  --app-zinc-900: #f0f0e8;
+  --app-zinc-950: #f8f8f2;
+  --app-sky-300: #4a2e86;
+  --app-sky-400: #5c3aa0;
+  --app-sky-500: #7a56c4;
+  --app-sky-600: #6d4eb2;
+  --app-sky-800: #d4c0f4;
+  --app-sky-950: #f3eafc;
+  --app-violet-100: #8a2458;
+  --app-violet-200: #a02c68;
+  --app-violet-300: #b43478;
+  --app-violet-500: #c44e8e;
+  --app-violet-600: #b04380;
+  --app-violet-700: #f0b0d0;
+  --app-violet-800: #f6cce2;
+  --app-violet-900: #fbe4f0;
+  --app-violet-950: #fdf2f8;
+  --app-emerald-300: #1a6e32;
+  --app-emerald-400: #157a38;
+  --app-emerald-500: #2ea84c;
+  --app-emerald-600: #249444;
+  --app-emerald-950: #e2f8e8;
+  --app-amber-200: #6a5010;
+  --app-amber-300: #7a5c10;
+  --app-amber-400: #8a6818;
+  --app-amber-900: #f6e8b4;
+  --app-amber-950: #fbf6dc;
+  --app-red-300: #9a2424;
+  --app-red-400: #b42e2e;
+  --app-red-500: #e04545;
+  --app-red-600: #cc3c3c;
+  --app-red-900: #f6d0d0;
+  --app-red-950: #fbeaea;
+}
+
+html[data-theme="gruvbox"][data-mode="dark"] {
+  --app-zinc-50: #fbf1c7;
+  --app-zinc-100: #ebdbb2;
+  --app-zinc-200: #ebdbb2;
+  --app-zinc-300: #d5c4a1;
+  --app-zinc-400: #bdae93;
+  --app-zinc-500: #928374;
+  --app-zinc-600: #665c54;
+  --app-zinc-700: #504945;
+  --app-zinc-800: #3c3836;
+  --app-zinc-900: #32302f;
+  --app-zinc-950: #282828;
+  --app-sky-300: #a8c8be;
+  --app-sky-400: #83a598;
+  --app-sky-500: #68948a;
+  --app-sky-600: #458588;
+  --app-sky-800: #076678;
+  --app-sky-950: #1c3330;
+  --app-violet-100: #f0d0dc;
+  --app-violet-200: #e4b8c8;
+  --app-violet-300: #d3869b;
+  --app-violet-500: #d3869b;
+  --app-violet-600: #8f3f71;
+  --app-violet-700: #b56888;
+  --app-violet-800: #8f3f71;
+  --app-violet-900: #3e2434;
+  --app-violet-950: #2a1824;
+  --app-emerald-300: #d4d86a;
+  --app-emerald-400: #b8bb26;
+  --app-emerald-500: #98971a;
+  --app-emerald-600: #79740e;
+  --app-emerald-950: #24280e;
+  --app-amber-200: #ffe0a0;
+  --app-amber-300: #fabd2f;
+  --app-amber-400: #fe8019;
+  --app-amber-900: #6a4c14;
+  --app-amber-950: #2e220c;
+  --app-red-300: #ffb0a4;
+  --app-red-400: #fb4934;
+  --app-red-500: #fe5a42;
+  --app-red-600: #cc3a28;
+  --app-red-900: #6a2820;
+  --app-red-950: #2e1410;
+}
+
+html[data-theme="gruvbox"][data-mode="light"] {
+  --app-zinc-50: #282828;
+  --app-zinc-100: #3c3836;
+  --app-zinc-200: #3c3836;
+  --app-zinc-300: #504945;
+  --app-zinc-400: #665c54;
+  --app-zinc-500: #7c6f64;
+  --app-zinc-600: #bdae93;
+  --app-zinc-700: #d5c4a1;
+  --app-zinc-800: #ebdbb2;
+  --app-zinc-900: #f2e5bc;
+  --app-zinc-950: #fbf1c7;
+  --app-sky-300: #045058;
+  --app-sky-400: #076678;
+  --app-sky-500: #458588;
+  --app-sky-600: #076678;
+  --app-sky-800: #b8d0c8;
+  --app-sky-950: #e4f0ea;
+  --app-violet-100: #5c2848;
+  --app-violet-200: #6e3054;
+  --app-violet-300: #8f3f71;
+  --app-violet-500: #8f3f71;
+  --app-violet-600: #8f3f71;
+  --app-violet-700: #e4b8d0;
+  --app-violet-800: #f0d4e4;
+  --app-violet-900: #f8e8f0;
+  --app-violet-950: #fbf4f8;
+  --app-emerald-300: #4e5200;
+  --app-emerald-400: #626600;
+  --app-emerald-500: #79740e;
+  --app-emerald-600: #6a660c;
+  --app-emerald-950: #eef0c4;
+  --app-amber-200: #6a4800;
+  --app-amber-300: #7a5600;
+  --app-amber-400: #af3a03;
+  --app-amber-900: #f0d8a0;
+  --app-amber-950: #f8efd4;
+  --app-red-300: #7a1408;
+  --app-red-400: #9d0006;
+  --app-red-500: #cc241d;
+  --app-red-600: #9d0006;
+  --app-red-900: #f0c8c0;
+  --app-red-950: #f8e4e0;
+}
+
+html[data-theme="tokyo"][data-mode="dark"] {
+  --app-zinc-50: #d5daf6;
+  --app-zinc-100: #c0caf5;
+  --app-zinc-200: #c0caf5;
+  --app-zinc-300: #a9b1d6;
+  --app-zinc-400: #737aa2;
+  --app-zinc-500: #565f89;
+  --app-zinc-600: #414868;
+  --app-zinc-700: #3b4261;
+  --app-zinc-800: #292e42;
+  --app-zinc-900: #1f2335;
+  --app-zinc-950: #1a1b26;
+  --app-sky-300: #a8c4ff;
+  --app-sky-400: #7aa2f7;
+  --app-sky-500: #6a92ea;
+  --app-sky-600: #3d59a1;
+  --app-sky-800: #34508e;
+  --app-sky-950: #1a2748;
+  --app-violet-100: #e4d8ff;
+  --app-violet-200: #d4c4fb;
+  --app-violet-300: #bb9af7;
+  --app-violet-500: #bb9af7;
+  --app-violet-600: #7a5cb8;
+  --app-violet-700: #9a7ad4;
+  --app-violet-800: #6e549e;
+  --app-violet-900: #322848;
+  --app-violet-950: #221c32;
+  --app-emerald-300: #c4e89a;
+  --app-emerald-400: #9ece6a;
+  --app-emerald-500: #7eb85a;
+  --app-emerald-600: #5a9440;
+  --app-emerald-950: #1a2814;
+  --app-amber-200: #f6d8a4;
+  --app-amber-300: #e0af68;
+  --app-amber-400: #ff9e64;
+  --app-amber-900: #6a4c28;
+  --app-amber-950: #2e2414;
+  --app-red-300: #ffb0c0;
+  --app-red-400: #f7768e;
+  --app-red-500: #ff8aa0;
+  --app-red-600: #d45a74;
+  --app-red-900: #6a3040;
+  --app-red-950: #2e1820;
+}
+
+html[data-theme="tokyo"][data-mode="light"] {
+  --app-zinc-50: #1a2744;
+  --app-zinc-100: #3760bf;
+  --app-zinc-200: #343b58;
+  --app-zinc-300: #3b4261;
+  --app-zinc-400: #6172b0;
+  --app-zinc-500: #848cb5;
+  --app-zinc-600: #a8aecb;
+  --app-zinc-700: #c4c8da;
+  --app-zinc-800: #d0d5e3;
+  --app-zinc-900: #d8dbe6;
+  --app-zinc-950: #e1e2e7;
+  --app-sky-300: #1a4e9a;
+  --app-sky-400: #2e7de9;
+  --app-sky-500: #3d8ef0;
+  --app-sky-600: #2e7de9;
+  --app-sky-800: #b8d0f8;
+  --app-sky-950: #e4eefc;
+  --app-violet-100: #4e2888;
+  --app-violet-200: #5c30a0;
+  --app-violet-300: #7847bd;
+  --app-violet-500: #9854f1;
+  --app-violet-600: #7847bd;
+  --app-violet-700: #d4c0f4;
+  --app-violet-800: #e4d8f8;
+  --app-violet-900: #f0e8fc;
+  --app-violet-950: #f7f2fe;
+  --app-emerald-300: #3a5424;
+  --app-emerald-400: #466428;
+  --app-emerald-500: #587539;
+  --app-emerald-600: #4e6a32;
+  --app-emerald-950: #e4eed8;
+  --app-amber-200: #6a4808;
+  --app-amber-300: #8c6c3e;
+  --app-amber-400: #b15c00;
+  --app-amber-900: #f0e0c0;
+  --app-amber-950: #f8f0e0;
+  --app-red-300: #a81840;
+  --app-red-400: #c41e50;
+  --app-red-500: #f52a65;
+  --app-red-600: #d41e54;
+  --app-red-900: #f8d0dc;
+  --app-red-950: #fce8ee;
+}
+
+html[data-theme="rosepine"][data-mode="dark"] {
+  --app-zinc-50: #f2f0f7;
+  --app-zinc-100: #e0def4;
+  --app-zinc-200: #e0def4;
+  --app-zinc-300: #c4c0d8;
+  --app-zinc-400: #908caa;
+  --app-zinc-500: #6e6a86;
+  --app-zinc-600: #524f67;
+  --app-zinc-700: #403d52;
+  --app-zinc-800: #26233a;
+  --app-zinc-900: #1f1d2e;
+  --app-zinc-950: #191724;
+  --app-sky-300: #dcc8f4;
+  --app-sky-400: #c4a7e7;
+  --app-sky-500: #b08ad8;
+  --app-sky-600: #6e5494;
+  --app-sky-800: #5c467c;
+  --app-sky-950: #2a2238;
+  --app-violet-100: #f8d0dc;
+  --app-violet-200: #f4b8c8;
+  --app-violet-300: #eb6f92;
+  --app-violet-500: #eb6f92;
+  --app-violet-600: #b44e70;
+  --app-violet-700: #d46888;
+  --app-violet-800: #9a4464;
+  --app-violet-900: #3e2430;
+  --app-violet-950: #2a1820;
+  --app-emerald-300: #b8ddd4;
+  --app-emerald-400: #9ccfd8;
+  --app-emerald-500: #6eae9a;
+  --app-emerald-600: #31748f;
+  --app-emerald-950: #14282c;
+  --app-amber-200: #fbe4c0;
+  --app-amber-300: #f6c177;
+  --app-amber-400: #ebbcba;
+  --app-amber-900: #6a5030;
+  --app-amber-950: #2e2418;
+  --app-red-300: #f4b0c0;
+  --app-red-400: #eb6f92;
+  --app-red-500: #f080a0;
+  --app-red-600: #c45478;
+  --app-red-900: #6a3044;
+  --app-red-950: #2e1822;
+}
+
+html[data-theme="rosepine"][data-mode="light"] {
+  --app-zinc-50: #2a2438;
+  --app-zinc-100: #575279;
+  --app-zinc-200: #575279;
+  --app-zinc-300: #6e6a86;
+  --app-zinc-400: #797593;
+  --app-zinc-500: #9893a5;
+  --app-zinc-600: #c9c0b6;
+  --app-zinc-700: #e6ddd4;
+  --app-zinc-800: #f2e9e1;
+  --app-zinc-900: #fffaf3;
+  --app-zinc-950: #faf4ed;
+  --app-sky-300: #4e3a70;
+  --app-sky-400: #6d5488;
+  --app-sky-500: #907aa9;
+  --app-sky-600: #6d5488;
+  --app-sky-800: #e0d4ee;
+  --app-sky-950: #f4eef8;
+  --app-violet-100: #7a3048;
+  --app-violet-200: #8e3a56;
+  --app-violet-300: #b4637a;
+  --app-violet-500: #b4637a;
+  --app-violet-600: #a4546c;
+  --app-violet-700: #f0c4d0;
+  --app-violet-800: #f6d8e2;
+  --app-violet-900: #fbe8ee;
+  --app-violet-950: #fdf4f6;
+  --app-emerald-300: #1a4e40;
+  --app-emerald-400: #286983;
+  --app-emerald-500: #56949f;
+  --app-emerald-600: #286983;
+  --app-emerald-950: #dceee8;
+  --app-amber-200: #7a5410;
+  --app-amber-300: #8a6214;
+  --app-amber-400: #ea9d34;
+  --app-amber-900: #f6e4c4;
+  --app-amber-950: #fbf3e4;
+  --app-red-300: #7a3044;
+  --app-red-400: #b4637a;
+  --app-red-500: #c46a80;
+  --app-red-600: #b4637a;
+  --app-red-900: #f4d4dc;
+  --app-red-950: #fbeaee;
+}
+
+html[data-theme="github"][data-mode="dark"] {
+  --app-zinc-50: #ffffff;
+  --app-zinc-100: #e6edf3;
+  --app-zinc-200: #e6edf3;
+  --app-zinc-300: #c9d1d9;
+  --app-zinc-400: #8b949e;
+  --app-zinc-500: #6e7681;
+  --app-zinc-600: #484f58;
+  --app-zinc-700: #30363d;
+  --app-zinc-800: #21262d;
+  --app-zinc-900: #161b22;
+  --app-zinc-950: #0d1117;
+  --app-sky-300: #79c0ff;
+  --app-sky-400: #58a6ff;
+  --app-sky-500: #388bfd;
+  --app-sky-600: #1f6feb;
+  --app-sky-800: #1a4f9c;
+  --app-sky-950: #0d2848;
+  --app-violet-100: #e6d8ff;
+  --app-violet-200: #d4c0f8;
+  --app-violet-300: #d2a8ff;
+  --app-violet-500: #a371f7;
+  --app-violet-600: #8957e5;
+  --app-violet-700: #9a6eef;
+  --app-violet-800: #6e40c9;
+  --app-violet-900: #2e2048;
+  --app-violet-950: #1e1630;
+  --app-emerald-300: #7ee787;
+  --app-emerald-400: #3fb950;
+  --app-emerald-500: #2ea043;
+  --app-emerald-600: #238636;
+  --app-emerald-950: #0f2e18;
+  --app-amber-200: #f8e3a8;
+  --app-amber-300: #e3b341;
+  --app-amber-400: #d29922;
+  --app-amber-900: #6a5018;
+  --app-amber-950: #2e240e;
+  --app-red-300: #ffb1af;
+  --app-red-400: #f85149;
+  --app-red-500: #ff6a63;
+  --app-red-600: #da3633;
+  --app-red-900: #6a2422;
+  --app-red-950: #2e1212;
+}
+
+html[data-theme="github"][data-mode="light"] {
+  --app-zinc-50: #1f2328;
+  --app-zinc-100: #1f2328;
+  --app-zinc-200: #32383f;
+  --app-zinc-300: #424a53;
+  --app-zinc-400: #656d76;
+  --app-zinc-500: #6e7781;
+  --app-zinc-600: #afb8c1;
+  --app-zinc-700: #d0d7de;
+  --app-zinc-800: #eef1f4;
+  --app-zinc-900: #f6f8fa;
+  --app-zinc-950: #ffffff;
+  --app-sky-300: #0550ae;
+  --app-sky-400: #0969da;
+  --app-sky-500: #218bff;
+  --app-sky-600: #0969da;
+  --app-sky-800: #b6d4fe;
+  --app-sky-950: #ddf4ff;
+  --app-violet-100: #512a8a;
+  --app-violet-200: #6639ba;
+  --app-violet-300: #8250df;
+  --app-violet-500: #8250df;
+  --app-violet-600: #8250df;
+  --app-violet-700: #d8c4f8;
+  --app-violet-800: #e8dcfb;
+  --app-violet-900: #f3eaff;
+  --app-violet-950: #f8f4ff;
+  --app-emerald-300: #116329;
+  --app-emerald-400: #1a7f37;
+  --app-emerald-500: #1f883d;
+  --app-emerald-600: #1a7f37;
+  --app-emerald-950: #dafbe1;
+  --app-amber-200: #6a4c00;
+  --app-amber-300: #7d4e00;
+  --app-amber-400: #9a6700;
+  --app-amber-900: #f8e3a1;
+  --app-amber-950: #fff8c5;
+  --app-red-300: #a40e26;
+  --app-red-400: #d1242f;
+  --app-red-500: #e5534b;
+  --app-red-600: #cf222e;
+  --app-red-900: #ffd8d3;
+  --app-red-950: #ffebe9;
+}
+
+html[data-theme="onedark"][data-mode="dark"] {
+  --app-zinc-50: #d7dae0;
+  --app-zinc-100: #abb2bf;
+  --app-zinc-200: #abb2bf;
+  --app-zinc-300: #9aa1ab;
+  --app-zinc-400: #7f848e;
+  --app-zinc-500: #5c6370;
+  --app-zinc-600: #4b5263;
+  --app-zinc-700: #3e4451;
+  --app-zinc-800: #333842;
+  --app-zinc-900: #2c313a;
+  --app-zinc-950: #282c34;
+  --app-sky-300: #9ed0f8;
+  --app-sky-400: #61afef;
+  --app-sky-500: #4a9fe0;
+  --app-sky-600: #2f7ec0;
+  --app-sky-800: #2668a0;
+  --app-sky-950: #16344e;
+  --app-violet-100: #f0d4f6;
+  --app-violet-200: #e4b8ee;
+  --app-violet-300: #c678dd;
+  --app-violet-500: #c678dd;
+  --app-violet-600: #8e4eaa;
+  --app-violet-700: #b068c8;
+  --app-violet-800: #7a4494;
+  --app-violet-900: #3a2448;
+  --app-violet-950: #261830;
+  --app-emerald-300: #c4e4a8;
+  --app-emerald-400: #98c379;
+  --app-emerald-500: #7eae60;
+  --app-emerald-600: #5a9448;
+  --app-emerald-950: #1c2c18;
+  --app-amber-200: #f6e4b4;
+  --app-amber-300: #e5c07b;
+  --app-amber-400: #d19a66;
+  --app-amber-900: #6a5428;
+  --app-amber-950: #2e2614;
+  --app-red-300: #f4b4ba;
+  --app-red-400: #e06c75;
+  --app-red-500: #e88088;
+  --app-red-600: #c4545c;
+  --app-red-900: #6a3036;
+  --app-red-950: #2e181c;
+}
+
+html[data-theme="onedark"][data-mode="light"] {
+  --app-zinc-50: #23252b;
+  --app-zinc-100: #383a42;
+  --app-zinc-200: #383a42;
+  --app-zinc-300: #4b4e57;
+  --app-zinc-400: #696c77;
+  --app-zinc-500: #a0a1a7;
+  --app-zinc-600: #c2c2c6;
+  --app-zinc-700: #d8d8da;
+  --app-zinc-800: #ececed;
+  --app-zinc-900: #f4f4f4;
+  --app-zinc-950: #fafafa;
+  --app-sky-300: #1a4ea8;
+  --app-sky-400: #2f5fd0;
+  --app-sky-500: #4d86f5;
+  --app-sky-600: #4078f2;
+  --app-sky-800: #c4d6fb;
+  --app-sky-950: #e8f0fe;
+  --app-violet-100: #6e1870;
+  --app-violet-200: #8a1e88;
+  --app-violet-300: #a626a4;
+  --app-violet-500: #a626a4;
+  --app-violet-600: #8e1e8c;
+  --app-violet-700: #ecc0ea;
+  --app-violet-800: #f4d8f2;
+  --app-violet-900: #f9eaf8;
+  --app-violet-950: #fcf4fb;
+  --app-emerald-300: #2e6e2e;
+  --app-emerald-400: #3a8438;
+  --app-emerald-500: #50a14f;
+  --app-emerald-600: #3d8c3c;
+  --app-emerald-950: #e4f6e4;
+  --app-amber-200: #6a4c00;
+  --app-amber-300: #8a6400;
+  --app-amber-400: #c18401;
+  --app-amber-900: #f6e6b8;
+  --app-amber-950: #fbf4dc;
+  --app-red-300: #a12820;
+  --app-red-400: #c43c32;
+  --app-red-500: #e45649;
+  --app-red-600: #d04438;
+  --app-red-900: #f8d4d0;
+  --app-red-950: #fceae8;
+}
+
+/* Everyday neutrals. Shade numbers stay roles: 950 is the page, 900 is a raised surface, 100 is primary text. */
+
+html[data-theme="slate"][data-mode="dark"] {
+  --app-zinc-50: #ffffff;
+  --app-zinc-100: #f8fafc;
+  --app-zinc-200: #e2e8f0;
+  --app-zinc-300: #cbd5e1;
+  --app-zinc-400: #94a3b8;
+  --app-zinc-500: #64748b;
+  --app-zinc-600: #475569;
+  --app-zinc-700: #334155;
+  --app-zinc-800: #273549;
+  --app-zinc-900: #1e293b;
+  --app-zinc-950: #0f172a;
+  --app-sky-300: #93c5fd;
+  --app-sky-400: #60a5fa;
+  --app-sky-500: #3b82f6;
+  --app-sky-600: #2563eb;
+  --app-sky-800: #1e40af;
+  --app-sky-950: #172554;
+  --app-violet-100: #e6d8ff;
+  --app-violet-200: #d4c0f8;
+  --app-violet-300: #d2a8ff;
+  --app-violet-500: #a371f7;
+  --app-violet-600: #8957e5;
+  --app-violet-700: #9a6eef;
+  --app-violet-800: #6e40c9;
+  --app-violet-900: #2e2048;
+  --app-violet-950: #1e1630;
+  --app-emerald-300: #7ee787;
+  --app-emerald-400: #3fb950;
+  --app-emerald-500: #2ea043;
+  --app-emerald-600: #238636;
+  --app-emerald-950: #0f2e18;
+  --app-amber-200: #f8e3a8;
+  --app-amber-300: #e3b341;
+  --app-amber-400: #d29922;
+  --app-amber-900: #6a5018;
+  --app-amber-950: #2e240e;
+  --app-red-300: #ffb1af;
+  --app-red-400: #f85149;
+  --app-red-500: #ff6a63;
+  --app-red-600: #da3633;
+  --app-red-900: #6a2422;
+  --app-red-950: #2e1212;
+}
+
+html[data-theme="slate"][data-mode="light"] {
+  --app-zinc-50: #020617;
+  --app-zinc-100: #0f172a;
+  --app-zinc-200: #1e293b;
+  --app-zinc-300: #334155;
+  --app-zinc-400: #475569;
+  --app-zinc-500: #64748b;
+  --app-zinc-600: #cbd5e1;
+  --app-zinc-700: #e2e8f0;
+  --app-zinc-800: #f1f5f9;
+  --app-zinc-900: #ffffff;
+  --app-zinc-950: #f8fafc;
+  --app-sky-300: #1e40af;
+  --app-sky-400: #1d4ed8;
+  --app-sky-500: #2563eb;
+  --app-sky-600: #1d4ed8;
+  --app-sky-800: #bfdbfe;
+  --app-sky-950: #eff6ff;
+  --app-violet-100: #512a8a;
+  --app-violet-200: #6639ba;
+  --app-violet-300: #8250df;
+  --app-violet-500: #8250df;
+  --app-violet-600: #8250df;
+  --app-violet-700: #d8c4f8;
+  --app-violet-800: #e8dcfb;
+  --app-violet-900: #f3eaff;
+  --app-violet-950: #f8f4ff;
+  --app-emerald-300: #116329;
+  --app-emerald-400: #1a7f37;
+  --app-emerald-500: #1f883d;
+  --app-emerald-600: #1a7f37;
+  --app-emerald-950: #dafbe1;
+  --app-amber-200: #6a4c00;
+  --app-amber-300: #7d4e00;
+  --app-amber-400: #9a6700;
+  --app-amber-900: #f8e3a1;
+  --app-amber-950: #fff8c5;
+  --app-red-300: #a40e26;
+  --app-red-400: #d1242f;
+  --app-red-500: #e5534b;
+  --app-red-600: #cf222e;
+  --app-red-900: #ffd8d3;
+  --app-red-950: #ffebe9;
+}
+
+html[data-theme="stone"][data-mode="dark"] {
+  --app-zinc-50: #ffffff;
+  --app-zinc-100: #fafaf9;
+  --app-zinc-200: #e7e5e4;
+  --app-zinc-300: #d6d3d1;
+  --app-zinc-400: #a8a29e;
+  --app-zinc-500: #78716c;
+  --app-zinc-600: #57534e;
+  --app-zinc-700: #44403c;
+  --app-zinc-800: #32302c;
+  --app-zinc-900: #292524;
+  --app-zinc-950: #1c1917;
+  --app-sky-300: #93c5fd;
+  --app-sky-400: #60a5fa;
+  --app-sky-500: #3b82f6;
+  --app-sky-600: #2563eb;
+  --app-sky-800: #1e40af;
+  --app-sky-950: #172554;
+  --app-violet-100: #e6d8ff;
+  --app-violet-200: #d4c0f8;
+  --app-violet-300: #d2a8ff;
+  --app-violet-500: #a371f7;
+  --app-violet-600: #8957e5;
+  --app-violet-700: #9a6eef;
+  --app-violet-800: #6e40c9;
+  --app-violet-900: #2e2048;
+  --app-violet-950: #1e1630;
+  --app-emerald-300: #7ee787;
+  --app-emerald-400: #3fb950;
+  --app-emerald-500: #2ea043;
+  --app-emerald-600: #238636;
+  --app-emerald-950: #0f2e18;
+  --app-amber-200: #f8e3a8;
+  --app-amber-300: #e3b341;
+  --app-amber-400: #d29922;
+  --app-amber-900: #6a5018;
+  --app-amber-950: #2e240e;
+  --app-red-300: #ffb1af;
+  --app-red-400: #f85149;
+  --app-red-500: #ff6a63;
+  --app-red-600: #da3633;
+  --app-red-900: #6a2422;
+  --app-red-950: #2e1212;
+}
+
+html[data-theme="stone"][data-mode="light"] {
+  --app-zinc-50: #0c0a09;
+  --app-zinc-100: #1c1917;
+  --app-zinc-200: #292524;
+  --app-zinc-300: #44403c;
+  --app-zinc-400: #57534e;
+  --app-zinc-500: #78716c;
+  --app-zinc-600: #d6d3d1;
+  --app-zinc-700: #e7e5e4;
+  --app-zinc-800: #f5f5f4;
+  --app-zinc-900: #ffffff;
+  --app-zinc-950: #fafaf9;
+  --app-sky-300: #1e40af;
+  --app-sky-400: #1d4ed8;
+  --app-sky-500: #2563eb;
+  --app-sky-600: #1d4ed8;
+  --app-sky-800: #bfdbfe;
+  --app-sky-950: #eff6ff;
+  --app-violet-100: #512a8a;
+  --app-violet-200: #6639ba;
+  --app-violet-300: #8250df;
+  --app-violet-500: #8250df;
+  --app-violet-600: #8250df;
+  --app-violet-700: #d8c4f8;
+  --app-violet-800: #e8dcfb;
+  --app-violet-900: #f3eaff;
+  --app-violet-950: #f8f4ff;
+  --app-emerald-300: #116329;
+  --app-emerald-400: #1a7f37;
+  --app-emerald-500: #1f883d;
+  --app-emerald-600: #1a7f37;
+  --app-emerald-950: #dafbe1;
+  --app-amber-200: #6a4c00;
+  --app-amber-300: #7d4e00;
+  --app-amber-400: #9a6700;
+  --app-amber-900: #f8e3a1;
+  --app-amber-950: #fff8c5;
+  --app-red-300: #a40e26;
+  --app-red-400: #d1242f;
+  --app-red-500: #e5534b;
+  --app-red-600: #cf222e;
+  --app-red-900: #ffd8d3;
+  --app-red-950: #ffebe9;
+}
+
+html[data-theme="paper"][data-mode="dark"] {
+  --app-zinc-50: #ffffff;
+  --app-zinc-100: #f6f6f2;
+  --app-zinc-200: #ecece6;
+  --app-zinc-300: #d6d6ce;
+  --app-zinc-400: #b4b4ac;
+  --app-zinc-500: #8a8a82;
+  --app-zinc-600: #5e5e58;
+  --app-zinc-700: #454540;
+  --app-zinc-800: #343431;
+  --app-zinc-900: #2a2a27;
+  --app-zinc-950: #1e1e1c;
+  --app-sky-300: #93c5fd;
+  --app-sky-400: #60a5fa;
+  --app-sky-500: #3b82f6;
+  --app-sky-600: #2563eb;
+  --app-sky-800: #1e40af;
+  --app-sky-950: #172554;
+  --app-violet-100: #e6d8ff;
+  --app-violet-200: #d4c0f8;
+  --app-violet-300: #d2a8ff;
+  --app-violet-500: #a371f7;
+  --app-violet-600: #8957e5;
+  --app-violet-700: #9a6eef;
+  --app-violet-800: #6e40c9;
+  --app-violet-900: #2e2048;
+  --app-violet-950: #1e1630;
+  --app-emerald-300: #7ee787;
+  --app-emerald-400: #3fb950;
+  --app-emerald-500: #2ea043;
+  --app-emerald-600: #238636;
+  --app-emerald-950: #0f2e18;
+  --app-amber-200: #f8e3a8;
+  --app-amber-300: #e3b341;
+  --app-amber-400: #d29922;
+  --app-amber-900: #6a5018;
+  --app-amber-950: #2e240e;
+  --app-red-300: #ffb1af;
+  --app-red-400: #f85149;
+  --app-red-500: #ff6a63;
+  --app-red-600: #da3633;
+  --app-red-900: #6a2422;
+  --app-red-950: #2e1212;
+}
+
+html[data-theme="paper"][data-mode="light"] {
+  --app-zinc-50: #0a0a09;
+  --app-zinc-100: #141413;
+  --app-zinc-200: #1c1c1a;
+  --app-zinc-300: #2c2c29;
+  --app-zinc-400: #4a4a45;
+  --app-zinc-500: #6f6f68;
+  --app-zinc-600: #c6c6be;
+  --app-zinc-700: #deded6;
+  --app-zinc-800: #eaeae4;
+  --app-zinc-900: #f4f4f0;
+  --app-zinc-950: #ffffff;
+  --app-sky-300: #1e40af;
+  --app-sky-400: #1d4ed8;
+  --app-sky-500: #2563eb;
+  --app-sky-600: #1d4ed8;
+  --app-sky-800: #bfdbfe;
+  --app-sky-950: #eff6ff;
+  --app-violet-100: #512a8a;
+  --app-violet-200: #6639ba;
+  --app-violet-300: #8250df;
+  --app-violet-500: #8250df;
+  --app-violet-600: #8250df;
+  --app-violet-700: #d8c4f8;
+  --app-violet-800: #e8dcfb;
+  --app-violet-900: #f3eaff;
+  --app-violet-950: #f8f4ff;
+  --app-emerald-300: #116329;
+  --app-emerald-400: #1a7f37;
+  --app-emerald-500: #1f883d;
+  --app-emerald-600: #1a7f37;
+  --app-emerald-950: #dafbe1;
+  --app-amber-200: #6a4c00;
+  --app-amber-300: #7d4e00;
+  --app-amber-400: #9a6700;
+  --app-amber-900: #f8e3a1;
+  --app-amber-950: #fff8c5;
+  --app-red-300: #a40e26;
+  --app-red-400: #d1242f;
+  --app-red-500: #e5534b;
+  --app-red-600: #cf222e;
+  --app-red-900: #ffd8d3;
+  --app-red-950: #ffebe9;
+}
+
+html[data-theme="graphite"][data-mode="dark"] {
+  --app-zinc-50: #ffffff;
+  --app-zinc-100: #f3f3f3;
+  --app-zinc-200: #e8e8e8;
+  --app-zinc-300: #d4d4d4;
+  --app-zinc-400: #b5b5b5;
+  --app-zinc-500: #8f8f8f;
+  --app-zinc-600: #686868;
+  --app-zinc-700: #4e4e4e;
+  --app-zinc-800: #424242;
+  --app-zinc-900: #383838;
+  --app-zinc-950: #2b2b2b;
+  --app-sky-300: #93c5fd;
+  --app-sky-400: #60a5fa;
+  --app-sky-500: #3b82f6;
+  --app-sky-600: #2563eb;
+  --app-sky-800: #1e40af;
+  --app-sky-950: #172554;
+  --app-violet-100: #e6d8ff;
+  --app-violet-200: #d4c0f8;
+  --app-violet-300: #d2a8ff;
+  --app-violet-500: #a371f7;
+  --app-violet-600: #8957e5;
+  --app-violet-700: #9a6eef;
+  --app-violet-800: #6e40c9;
+  --app-violet-900: #2e2048;
+  --app-violet-950: #1e1630;
+  --app-emerald-300: #7ee787;
+  --app-emerald-400: #3fb950;
+  --app-emerald-500: #2ea043;
+  --app-emerald-600: #238636;
+  --app-emerald-950: #0f2e18;
+  --app-amber-200: #f8e3a8;
+  --app-amber-300: #e3b341;
+  --app-amber-400: #d29922;
+  --app-amber-900: #6a5018;
+  --app-amber-950: #2e240e;
+  --app-red-300: #ffb1af;
+  --app-red-400: #f85149;
+  --app-red-500: #ff6a63;
+  --app-red-600: #da3633;
+  --app-red-900: #6a2422;
+  --app-red-950: #2e1212;
+}
+
+html[data-theme="graphite"][data-mode="light"] {
+  --app-zinc-50: #111111;
+  --app-zinc-100: #1a1a1a;
+  --app-zinc-200: #242424;
+  --app-zinc-300: #333333;
+  --app-zinc-400: #4a4a4a;
+  --app-zinc-500: #6e6e6e;
+  --app-zinc-600: #b0b0b0;
+  --app-zinc-700: #d6d6d6;
+  --app-zinc-800: #e8e8e8;
+  --app-zinc-900: #ffffff;
+  --app-zinc-950: #f3f3f3;
+  --app-sky-300: #1e40af;
+  --app-sky-400: #1d4ed8;
+  --app-sky-500: #2563eb;
+  --app-sky-600: #1d4ed8;
+  --app-sky-800: #bfdbfe;
+  --app-sky-950: #eff6ff;
+  --app-violet-100: #512a8a;
+  --app-violet-200: #6639ba;
+  --app-violet-300: #8250df;
+  --app-violet-500: #8250df;
+  --app-violet-600: #8250df;
+  --app-violet-700: #d8c4f8;
+  --app-violet-800: #e8dcfb;
+  --app-violet-900: #f3eaff;
+  --app-violet-950: #f8f4ff;
+  --app-emerald-300: #116329;
+  --app-emerald-400: #1a7f37;
+  --app-emerald-500: #1f883d;
+  --app-emerald-600: #1a7f37;
+  --app-emerald-950: #dafbe1;
+  --app-amber-200: #6a4c00;
+  --app-amber-300: #7d4e00;
+  --app-amber-400: #9a6700;
+  --app-amber-900: #f8e3a1;
+  --app-amber-950: #fff8c5;
+  --app-red-300: #a40e26;
+  --app-red-400: #d1242f;
+  --app-red-500: #e5534b;
+  --app-red-600: #cf222e;
+  --app-red-900: #ffd8d3;
+  --app-red-950: #ffebe9;
+}
+
+html[data-theme="ink"][data-mode="dark"] {
+  --app-zinc-50: #ffffff;
+  --app-zinc-100: #ffffff;
+  --app-zinc-200: #f5f5f5;
+  --app-zinc-300: #e4e4e4;
+  --app-zinc-400: #c4c4c4;
+  --app-zinc-500: #8a8a8a;
+  --app-zinc-600: #5c5c5c;
+  --app-zinc-700: #3a3a3a;
+  --app-zinc-800: #242424;
+  --app-zinc-900: #171717;
+  --app-zinc-950: #0c0c0c;
+  --app-sky-300: #93c5fd;
+  --app-sky-400: #60a5fa;
+  --app-sky-500: #3b82f6;
+  --app-sky-600: #2563eb;
+  --app-sky-800: #1e40af;
+  --app-sky-950: #172554;
+  --app-violet-100: #e6d8ff;
+  --app-violet-200: #d4c0f8;
+  --app-violet-300: #d2a8ff;
+  --app-violet-500: #a371f7;
+  --app-violet-600: #8957e5;
+  --app-violet-700: #9a6eef;
+  --app-violet-800: #6e40c9;
+  --app-violet-900: #2e2048;
+  --app-violet-950: #1e1630;
+  --app-emerald-300: #7ee787;
+  --app-emerald-400: #3fb950;
+  --app-emerald-500: #2ea043;
+  --app-emerald-600: #238636;
+  --app-emerald-950: #0f2e18;
+  --app-amber-200: #f8e3a8;
+  --app-amber-300: #e3b341;
+  --app-amber-400: #d29922;
+  --app-amber-900: #6a5018;
+  --app-amber-950: #2e240e;
+  --app-red-300: #ffb1af;
+  --app-red-400: #f85149;
+  --app-red-500: #ff6a63;
+  --app-red-600: #da3633;
+  --app-red-900: #6a2422;
+  --app-red-950: #2e1212;
+}
+
+html[data-theme="ink"][data-mode="light"] {
+  --app-zinc-50: #000000;
+  --app-zinc-100: #000000;
+  --app-zinc-200: #0c0c0c;
+  --app-zinc-300: #171717;
+  --app-zinc-400: #2a2a2a;
+  --app-zinc-500: #4a4a4a;
+  --app-zinc-600: #8a8a8a;
+  --app-zinc-700: #cccccc;
+  --app-zinc-800: #e6e6e6;
+  --app-zinc-900: #f4f4f4;
+  --app-zinc-950: #ffffff;
+  --app-sky-300: #1e40af;
+  --app-sky-400: #1d4ed8;
+  --app-sky-500: #2563eb;
+  --app-sky-600: #1d4ed8;
+  --app-sky-800: #bfdbfe;
+  --app-sky-950: #eff6ff;
+  --app-violet-100: #512a8a;
+  --app-violet-200: #6639ba;
+  --app-violet-300: #8250df;
+  --app-violet-500: #8250df;
+  --app-violet-600: #8250df;
+  --app-violet-700: #d8c4f8;
+  --app-violet-800: #e8dcfb;
+  --app-violet-900: #f3eaff;
+  --app-violet-950: #f8f4ff;
+  --app-emerald-300: #116329;
+  --app-emerald-400: #1a7f37;
+  --app-emerald-500: #1f883d;
+  --app-emerald-600: #1a7f37;
+  --app-emerald-950: #dafbe1;
+  --app-amber-200: #6a4c00;
+  --app-amber-300: #7d4e00;
+  --app-amber-400: #9a6700;
+  --app-amber-900: #f8e3a1;
+  --app-amber-950: #fff8c5;
+  --app-red-300: #a40e26;
+  --app-red-400: #d1242f;
+  --app-red-500: #e5534b;
+  --app-red-600: #cf222e;
+  --app-red-900: #ffd8d3;
+  --app-red-950: #ffebe9;
+}
+
+html[data-theme="fog"][data-mode="dark"] {
+  --app-zinc-50: #ffffff;
+  --app-zinc-100: #f4f6f8;
+  --app-zinc-200: #e6ebf0;
+  --app-zinc-300: #d5dbe2;
+  --app-zinc-400: #b7bfc8;
+  --app-zinc-500: #8b95a1;
+  --app-zinc-600: #6b7582;
+  --app-zinc-700: #4c5561;
+  --app-zinc-800: #404752;
+  --app-zinc-900: #363c45;
+  --app-zinc-950: #2c3138;
+  --app-sky-300: #b9d4ea;
+  --app-sky-400: #8eb8dc;
+  --app-sky-500: #6aa0cc;
+  --app-sky-600: #4e86b5;
+  --app-sky-800: #2c5f86;
+  --app-sky-950: #1a3448;
+  --app-violet-100: #e6d8ff;
+  --app-violet-200: #d4c0f8;
+  --app-violet-300: #d2a8ff;
+  --app-violet-500: #a371f7;
+  --app-violet-600: #8957e5;
+  --app-violet-700: #9a6eef;
+  --app-violet-800: #6e40c9;
+  --app-violet-900: #2e2048;
+  --app-violet-950: #1e1630;
+  --app-emerald-300: #7ee787;
+  --app-emerald-400: #3fb950;
+  --app-emerald-500: #2ea043;
+  --app-emerald-600: #238636;
+  --app-emerald-950: #0f2e18;
+  --app-amber-200: #f8e3a8;
+  --app-amber-300: #e3b341;
+  --app-amber-400: #d29922;
+  --app-amber-900: #6a5018;
+  --app-amber-950: #2e240e;
+  --app-red-300: #ffb1af;
+  --app-red-400: #f85149;
+  --app-red-500: #ff6a63;
+  --app-red-600: #da3633;
+  --app-red-900: #6a2422;
+  --app-red-950: #2e1212;
+}
+
+html[data-theme="fog"][data-mode="light"] {
+  --app-zinc-50: #101418;
+  --app-zinc-100: #1a1f24;
+  --app-zinc-200: #1e242b;
+  --app-zinc-300: #2a3138;
+  --app-zinc-400: #3d4650;
+  --app-zinc-500: #5c6670;
+  --app-zinc-600: #b0b6bd;
+  --app-zinc-700: #d0d4d9;
+  --app-zinc-800: #e1e4e8;
+  --app-zinc-900: #f5f6f8;
+  --app-zinc-950: #e8eaed;
+  --app-sky-300: #1a4f7c;
+  --app-sky-400: #1d5c94;
+  --app-sky-500: #3d7eb3;
+  --app-sky-600: #2a6a9e;
+  --app-sky-800: #c5dced;
+  --app-sky-950: #e8f2f8;
+  --app-violet-100: #512a8a;
+  --app-violet-200: #6639ba;
+  --app-violet-300: #8250df;
+  --app-violet-500: #8250df;
+  --app-violet-600: #8250df;
+  --app-violet-700: #d8c4f8;
+  --app-violet-800: #e8dcfb;
+  --app-violet-900: #f3eaff;
+  --app-violet-950: #f8f4ff;
+  --app-emerald-300: #116329;
+  --app-emerald-400: #1a7f37;
+  --app-emerald-500: #1f883d;
+  --app-emerald-600: #1a7f37;
+  --app-emerald-950: #dafbe1;
+  --app-amber-200: #6a4c00;
+  --app-amber-300: #7d4e00;
+  --app-amber-400: #9a6700;
+  --app-amber-900: #f8e3a1;
+  --app-amber-950: #fff8c5;
+  --app-red-300: #a40e26;
+  --app-red-400: #d1242f;
+  --app-red-500: #e5534b;
+  --app-red-600: #cf222e;
+  --app-red-900: #ffd8d3;
+  --app-red-950: #ffebe9;
+}
+
+/* Active tab meets the strip with the same inward bottom corners as Chrome. The ears use the tab fill and sit behind it. The size follows --radius-lg, so square themes (line, sharp) stay square. */
+.tab-curve {
+  --tab-curve: var(--radius-lg);
+}
+
+.tab-curve::before,
+.tab-curve::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  z-index: -1;
+  width: var(--tab-curve);
+  height: var(--tab-curve);
+  pointer-events: none;
+}
+
+.tab-curve::before {
+  left: calc(var(--tab-curve) * -1);
+  background: radial-gradient(circle at 0 0, transparent var(--tab-curve), var(--tab-fill) calc(var(--tab-curve) + 0.5px));
+}
+
+.tab-curve::after {
+  right: calc(var(--tab-curve) * -1);
+  background: radial-gradient(circle at 100% 0, transparent var(--tab-curve), var(--tab-fill) calc(var(--tab-curve) + 0.5px));
+}
+
+/* Bland chrome. Corners follow --radius-*. Shadows rewrite --tw-shadow on the shadow utilities, because those utilities do not read --shadow-*. --radius-full stays a pill, and borders stay 1px. */
+
+html[data-theme="plain"] {
+  --radius-xs: 1px;
+  --radius-sm: 2px;
+  --radius-md: 3px;
+  --radius-lg: 4px;
+  --radius-xl: 6px;
+  --radius-2xl: 8px;
+  --radius-3xl: 8px;
+  --radius-4xl: 8px;
+}
+
+html[data-theme="line"],
+html[data-theme="sharp"] {
+  --radius-xs: 0px;
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-xl: 0px;
+  --radius-2xl: 0px;
+  --radius-3xl: 0px;
+  --radius-4xl: 0px;
+}
+
+html[data-theme="soft"] {
+  --radius-xs: 0.25rem;
+  --radius-sm: 0.375rem;
+  --radius-md: 0.625rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
+  --radius-2xl: 1.25rem;
+  --radius-3xl: 1.5rem;
+  --radius-4xl: 2rem;
+}
+
+html[data-theme="plain"] :is(.shadow, .shadow-2xs, .shadow-xs, .shadow-sm, .shadow-md, .shadow-lg, .shadow-xl, .shadow-2xl),
+html[data-theme="line"] :is(.shadow, .shadow-2xs, .shadow-xs, .shadow-sm, .shadow-md, .shadow-lg, .shadow-xl, .shadow-2xl),
+html[data-theme="contrast"] :is(.shadow, .shadow-2xs, .shadow-xs, .shadow-sm, .shadow-md, .shadow-lg, .shadow-xl, .shadow-2xl) {
+  --tw-shadow: 0 0 #0000;
+}
+
+html[data-theme="soft"][data-mode="dark"] :is(.shadow-2xs, .shadow-xs) {
+  --tw-shadow: 0 1px 3px rgb(0 0 0 / 0.4);
+}
+
+html[data-theme="soft"][data-mode="dark"] :is(.shadow, .shadow-sm) {
+  --tw-shadow: 0 2px 8px rgb(0 0 0 / 0.45);
+}
+
+html[data-theme="soft"][data-mode="dark"] .shadow-md {
+  --tw-shadow: 0 6px 16px rgb(0 0 0 / 0.4);
+}
+
+html[data-theme="soft"][data-mode="dark"] .shadow-lg {
+  --tw-shadow: 0 12px 28px rgb(0 0 0 / 0.45);
+}
+
+html[data-theme="soft"][data-mode="dark"] .shadow-xl {
+  --tw-shadow: 0 16px 36px rgb(0 0 0 / 0.5);
+}
+
+html[data-theme="soft"][data-mode="dark"] .shadow-2xl {
+  --tw-shadow: 0 20px 48px rgb(0 0 0 / 0.55);
+}
+
+html[data-theme="soft"][data-mode="light"] :is(.shadow-2xs, .shadow-xs) {
+  --tw-shadow: 0 1px 3px rgb(0 0 0 / 0.08);
+}
+
+html[data-theme="soft"][data-mode="light"] :is(.shadow, .shadow-sm) {
+  --tw-shadow: 0 2px 8px rgb(0 0 0 / 0.08);
+}
+
+html[data-theme="soft"][data-mode="light"] .shadow-md {
+  --tw-shadow: 0 6px 16px rgb(0 0 0 / 0.1);
+}
+
+html[data-theme="soft"][data-mode="light"] .shadow-lg {
+  --tw-shadow: 0 12px 28px rgb(0 0 0 / 0.12);
+}
+
+html[data-theme="soft"][data-mode="light"] .shadow-xl {
+  --tw-shadow: 0 16px 36px rgb(0 0 0 / 0.14);
+}
+
+html[data-theme="soft"][data-mode="light"] .shadow-2xl {
+  --tw-shadow: 0 20px 48px rgb(0 0 0 / 0.16);
+}
+
+html[data-theme="lift"][data-mode="dark"] :is(.shadow-2xs, .shadow-xs) {
+  --tw-shadow: 0 2px 4px rgb(0 0 0 / 0.5);
+}
+
+html[data-theme="lift"][data-mode="dark"] :is(.shadow, .shadow-sm) {
+  --tw-shadow: 0 4px 10px rgb(0 0 0 / 0.5);
+}
+
+html[data-theme="lift"][data-mode="dark"] .shadow-md {
+  --tw-shadow: 0 8px 18px rgb(0 0 0 / 0.5);
+}
+
+html[data-theme="lift"][data-mode="dark"] .shadow-lg {
+  --tw-shadow: 0 14px 28px rgb(0 0 0 / 0.55), 0 4px 8px rgb(0 0 0 / 0.4);
+}
+
+html[data-theme="lift"][data-mode="dark"] .shadow-xl {
+  --tw-shadow: 0 22px 40px rgb(0 0 0 / 0.6);
+}
+
+html[data-theme="lift"][data-mode="dark"] .shadow-2xl {
+  --tw-shadow: 0 28px 56px rgb(0 0 0 / 0.65);
+}
+
+html[data-theme="lift"][data-mode="light"] :is(.shadow-2xs, .shadow-xs) {
+  --tw-shadow: 0 2px 4px rgb(0 0 0 / 0.1);
+}
+
+html[data-theme="lift"][data-mode="light"] :is(.shadow, .shadow-sm) {
+  --tw-shadow: 0 4px 10px rgb(0 0 0 / 0.1);
+}
+
+html[data-theme="lift"][data-mode="light"] .shadow-md {
+  --tw-shadow: 0 8px 18px rgb(0 0 0 / 0.12);
+}
+
+html[data-theme="lift"][data-mode="light"] .shadow-lg {
+  --tw-shadow: 0 12px 24px rgb(0 0 0 / 0.16), 0 2px 6px rgb(0 0 0 / 0.08);
+}
+
+html[data-theme="lift"][data-mode="light"] .shadow-xl {
+  --tw-shadow: 0 18px 36px rgb(0 0 0 / 0.18);
+}
+
+html[data-theme="lift"][data-mode="light"] .shadow-2xl {
+  --tw-shadow: 0 24px 48px rgb(0 0 0 / 0.2);
+}
+
+html[data-theme="sharp"][data-mode="dark"] :is(.shadow, .shadow-2xs, .shadow-xs, .shadow-sm, .shadow-md) {
+  --tw-shadow: 2px 2px 0 #6b6b6b;
+}
+
+html[data-theme="sharp"][data-mode="dark"] :is(.shadow-lg, .shadow-xl, .shadow-2xl) {
+  --tw-shadow: 3px 3px 0 #6b6b6b;
+}
+
+html[data-theme="sharp"][data-mode="light"] :is(.shadow, .shadow-2xs, .shadow-xs, .shadow-sm, .shadow-md) {
+  --tw-shadow: 2px 2px 0 #111111;
+}
+
+html[data-theme="sharp"][data-mode="light"] :is(.shadow-lg, .shadow-xl, .shadow-2xl) {
+  --tw-shadow: 3px 3px 0 #111111;
+}
+
+html[data-theme="contrast"] {
+  --radius-xs: 0px;
+  --radius-sm: 2px;
+  --radius-md: 2px;
+  --radius-lg: 2px;
+  --radius-xl: 2px;
+  --radius-2xl: 2px;
+  --radius-3xl: 2px;
+  --radius-4xl: 2px;
+}
+
+html[data-theme="plain"][data-mode="dark"] {
+  --app-zinc-50: #fafafa;
+  --app-zinc-100: #f4f4f4;
+  --app-zinc-200: #e6e6e6;
+  --app-zinc-300: #d0d0d0;
+  --app-zinc-400: #a3a3a3;
+  --app-zinc-500: #8a8a8a;
+  --app-zinc-600: #5e5e5e;
+  --app-zinc-700: #4a4a4a;
+  --app-zinc-800: #2a2a2a;
+  --app-zinc-900: #1f1f1f;
+  --app-zinc-950: #141414;
+}
+
+html[data-theme="plain"][data-mode="light"] {
+  --app-zinc-50: #141414;
+  --app-zinc-100: #171717;
+  --app-zinc-200: #262626;
+  --app-zinc-300: #404040;
+  --app-zinc-400: #525252;
+  --app-zinc-500: #5c5c5c;
+  --app-zinc-600: #a3a3a3;
+  --app-zinc-700: #b0b0b0;
+  --app-zinc-800: #e8e8e8;
+  --app-zinc-900: #ffffff;
+  --app-zinc-950: #f7f7f7;
+}
+
+html[data-theme="line"][data-mode="dark"] {
+  --app-zinc-50: #f8fafc;
+  --app-zinc-100: #f1f5f9;
+  --app-zinc-200: #e2e8f0;
+  --app-zinc-300: #cbd5e1;
+  --app-zinc-400: #94a3b8;
+  --app-zinc-500: #7d8b9c;
+  --app-zinc-600: #5c6b7d;
+  --app-zinc-700: #4a5a6c;
+  --app-zinc-800: #243040;
+  --app-zinc-900: #1a2330;
+  --app-zinc-950: #10141a;
+}
+
+html[data-theme="line"][data-mode="light"] {
+  --app-zinc-50: #0b1220;
+  --app-zinc-100: #0f172a;
+  --app-zinc-200: #1e293b;
+  --app-zinc-300: #334155;
+  --app-zinc-400: #475569;
+  --app-zinc-500: #526277;
+  --app-zinc-600: #b6c2d0;
+  --app-zinc-700: #a8b4c4;
+  --app-zinc-800: #e8eef4;
+  --app-zinc-900: #ffffff;
+  --app-zinc-950: #f8fafc;
+}
+
+html[data-theme="soft"][data-mode="dark"] {
+  --app-zinc-50: #faf8f6;
+  --app-zinc-100: #f6f4f1;
+  --app-zinc-200: #e8e4de;
+  --app-zinc-300: #d4cec6;
+  --app-zinc-400: #b7b0a6;
+  --app-zinc-500: #9a938a;
+  --app-zinc-600: #5c564f;
+  --app-zinc-700: #3a3632;
+  --app-zinc-800: #2e2b28;
+  --app-zinc-900: #242220;
+  --app-zinc-950: #1a1917;
+}
+
+html[data-theme="soft"][data-mode="light"] {
+  --app-zinc-50: #1c1917;
+  --app-zinc-100: #1c1917;
+  --app-zinc-200: #292524;
+  --app-zinc-300: #44403c;
+  --app-zinc-400: #57534e;
+  --app-zinc-500: #6b6560;
+  --app-zinc-600: #c4bdb4;
+  --app-zinc-700: #d6cfc6;
+  --app-zinc-800: #f0ebe4;
+  --app-zinc-900: #f7f4ef;
+  --app-zinc-950: #faf8f5;
+}
+
+html[data-theme="lift"][data-mode="dark"] {
+  --app-zinc-50: #f5f5f5;
+  --app-zinc-100: #f0f0f0;
+  --app-zinc-200: #e0e0e0;
+  --app-zinc-300: #c8c8c8;
+  --app-zinc-400: #a6a6a6;
+  --app-zinc-500: #8c8c8c;
+  --app-zinc-600: #5a5a5a;
+  --app-zinc-700: #3f3f3f;
+  --app-zinc-800: #2c2c2c;
+  --app-zinc-900: #232323;
+  --app-zinc-950: #161616;
+}
+
+html[data-theme="lift"][data-mode="light"] {
+  --app-zinc-50: #161616;
+  --app-zinc-100: #1a1a1a;
+  --app-zinc-200: #2a2a2a;
+  --app-zinc-300: #3f3f3f;
+  --app-zinc-400: #525252;
+  --app-zinc-500: #5e5e5e;
+  --app-zinc-600: #bdbdbd;
+  --app-zinc-700: #cfcfcf;
+  --app-zinc-800: #ececec;
+  --app-zinc-900: #f6f6f6;
+  --app-zinc-950: #f3f3f3;
+}
+
+html[data-theme="sharp"][data-mode="dark"] {
+  --app-zinc-50: #ffffff;
+  --app-zinc-100: #f5f5f5;
+  --app-zinc-200: #e5e5e5;
+  --app-zinc-300: #d4d4d4;
+  --app-zinc-400: #a3a3a3;
+  --app-zinc-500: #8a8a8a;
+  --app-zinc-600: #737373;
+  --app-zinc-700: #6b6b6b;
+  --app-zinc-800: #222222;
+  --app-zinc-900: #181818;
+  --app-zinc-950: #101010;
+}
+
+html[data-theme="sharp"][data-mode="light"] {
+  --app-zinc-50: #101010;
+  --app-zinc-100: #111111;
+  --app-zinc-200: #222222;
+  --app-zinc-300: #333333;
+  --app-zinc-400: #4a4a4a;
+  --app-zinc-500: #5a5a5a;
+  --app-zinc-600: #8a8a8a;
+  --app-zinc-700: #6b6b6b;
+  --app-zinc-800: #f0f0f0;
+  --app-zinc-900: #ffffff;
+  --app-zinc-950: #f7f7f7;
+}
+
+html[data-theme="contrast"][data-mode="dark"] {
+  --app-zinc-50: #ffffff;
+  --app-zinc-100: #ffffff;
+  --app-zinc-200: #f5f5f5;
+  --app-zinc-300: #e5e5e5;
+  --app-zinc-400: #d4d4d4;
+  --app-zinc-500: #bdbdbd;
+  --app-zinc-600: #a3a3a3;
+  --app-zinc-700: #d4d4d4;
+  --app-zinc-800: #141414;
+  --app-zinc-900: #0a0a0a;
+  --app-zinc-950: #000000;
+}
+
+html[data-theme="contrast"][data-mode="light"] {
+  --app-zinc-50: #000000;
+  --app-zinc-100: #000000;
+  --app-zinc-200: #141414;
+  --app-zinc-300: #262626;
+  --app-zinc-400: #3f3f3f;
+  --app-zinc-500: #525252;
+  --app-zinc-600: #737373;
+  --app-zinc-700: #000000;
+  --app-zinc-800: #f2f2f2;
+  --app-zinc-900: #ffffff;
+  --app-zinc-950: #ffffff;
+}
+
+html[data-theme="plain"][data-mode="light"],
+html[data-theme="line"][data-mode="light"],
+html[data-theme="soft"][data-mode="light"],
+html[data-theme="lift"][data-mode="light"],
+html[data-theme="sharp"][data-mode="light"],
+html[data-theme="contrast"][data-mode="light"] {
+  --app-sky-300: oklch(44.3% 0.11 240.79);
+  --app-sky-400: oklch(50% 0.134 242.749);
+  --app-sky-800: oklch(82.8% 0.111 230.318);
+  --app-sky-950: oklch(95.1% 0.026 236.824);
+  --app-violet-100: oklch(38% 0.189 293.745);
+  --app-violet-200: oklch(43.2% 0.232 292.759);
+  --app-violet-300: oklch(49.1% 0.27 292.581);
+  --app-violet-700: oklch(70.2% 0.183 293.541);
+  --app-violet-800: oklch(81.1% 0.111 293.571);
+  --app-violet-900: oklch(89.4% 0.057 293.283);
+  --app-violet-950: oklch(94.3% 0.029 294.588);
+  --app-emerald-300: oklch(59.6% 0.145 163.225);
+  --app-emerald-400: oklch(50.8% 0.118 165.612);
+  --app-emerald-950: oklch(95% 0.052 163.051);
+  --app-amber-200: oklch(47.3% 0.137 46.201);
+  --app-amber-300: oklch(55.5% 0.163 48.998);
+  --app-amber-400: oklch(66.6% 0.179 58.318);
+  --app-amber-900: oklch(87.9% 0.169 91.605);
+  --app-amber-950: oklch(96.2% 0.059 95.617);
+  --app-red-300: oklch(44.4% 0.177 26.899);
+  --app-red-400: oklch(50.5% 0.213 27.518);
+  --app-red-900: oklch(80.8% 0.114 19.571);
+  --app-red-950: oklch(93.6% 0.032 17.717);
+}

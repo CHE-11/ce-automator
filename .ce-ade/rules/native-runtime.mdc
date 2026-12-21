@@ -1,0 +1,14 @@
+---
+description: ce-automator is a native Tauri app. Do not open or verify it in a browser.
+alwaysApply: true
+---
+
+# Native runtime
+
+ce-automator is a Tauri 2 + Vite desktop app. The webviews load `http://localhost:1433`, but that URL is not a usable app. `@tauri-apps/api` (`invoke`, events, dialog) only exists inside the native window.
+
+- Check both dev tasks first. Reuse an active or starting run and leave it running.
+- Default to **Run Dev Hidden** for agent checks. Use **Run Dev** for interactive testing that needs a visible window.
+- `pnpm dev` only starts the Vite server. Use it when Tauri is already launching the frontend. It does not open the app.
+- Do not open the Vite URL, use browser tools, or run `vite preview` to view or verify the UI.
+- Package manager is pnpm. Windows build: `pnpm build:exe`. There is no macOS build: tabs, downloads and extensions use WebView2 APIs.
