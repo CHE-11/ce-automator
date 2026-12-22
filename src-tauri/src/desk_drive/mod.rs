@@ -49,6 +49,8 @@ pub fn claim_agent() -> Result<impl Drop, String> {
     Ok(guard)
 }
 pub fn interrupt() {
+    deskdrive::debug::configure(false, 10, 0);
+    deskdrive::debug::clear();
     if let Some(s) = SESSION.lock().unwrap().as_ref() {
         s.stop.notify_one()
     }
@@ -58,6 +60,37 @@ fn settings_route(fragment: &str) -> bool {
 }
 
 static LAST_FAILURE: Mutex<Option<String>> = Mutex::new(None);
+
+#[tauri::command]
+pub async fn desk_drive_debug(
+    app: AppHandle,
+    webview: Webview,
+    action: String,
+    revision: Option<u64>,
+) -> Result<Value, String> {
+    use deskdrive::debug;
+    if crate::guest::active() || !webview.label().starts_with("tab-")
+        || webview.url().ok() != Some(crate::paths::internal_url(&app, "desk-drive"))
+    {
+        return Err("Open DeskDrive settings to view diagnostics.".into());
+    }
+    match action.as_str() {
+        "start" => debug::configure(true, 10, 0),
+        "stop" => debug::configure(false, 10, 0),
+        "clear" => debug::clear(),
+        "read" => {}
+        _ => return Err("Unknown debug action.".into()),
+    }
+    let Some((revision, enabled, entries)) = debug::recent_since(revision) else {
+        return Ok(Value::Null);
+    };
+    let rows: Vec<_> = entries.iter().map(|e| json!({
+        "id": e.id, "turn": e.turn, "request": e.request,
+        "at": e.at.as_millis(), "kind": e.kind, "text": e.text.as_str(),
+        "model": e.model.as_ref(), "elapsed": e.elapsed.map(|d| d.as_millis()),
+    })).collect();
+    Ok(json!({ "enabled": enabled, "revision": revision, "rows": rows }))
+}
 
 fn notify(app: &AppHandle) {
     for (label, w) in app.webviews() {
@@ -77,7 +110,7 @@ async fn run(
     routes.performance.unwrap_or_default().apply();
     let _window = hud::create(app, &s.config)?;
     let h = control::start_control(
-        Default::default(),
+        control::ControlConfig { deadband_px: 0., ..Default::default() },
         desktop,
         Arc::new(bridge),
         (!s.config.text_only).then(|| audio.clone()),
@@ -107,8 +140,15 @@ async fn run(
         let mut text=v["answer"].as_str().unwrap_or_default().to_owned();text.push_str(&t);
         v["answer"]=json!(text.chars().rev().take(8000).collect::<Vec<_>>().into_iter().rev().collect::<String>());
         }),
-        Ok(SessionEvent::State(control::SessionState::Terminated))|Err(tokio::sync::broadcast::error::RecvError::Closed)=>break,
-        Ok(SessionEvent::Error(_))=>s.change(|v|v["error"]=json!("DeskDrive could not finish this request. Check the device, provider and model.")),
+        Ok(SessionEvent::State(control::SessionState::Terminated))=>break,
+        Err(tokio::sync::broadcast::error::RecvError::Closed)=>return Err("Controller disconnected".into()),
+        Ok(SessionEvent::Error(message))=>s.change(|v|{
+            v["error"]=if message == deskdrive::desktop::DesktopError::InputLagged.to_string() {
+                json!(message)
+            } else {
+                json!("DeskDrive could not finish this request. Check the device, provider and model.")
+            };
+        }),
         _=>{}
         }
         }
@@ -122,7 +162,7 @@ fn start(app: AppHandle) -> Result<Value, String> {
     mic.select((!config.microphone.is_empty()).then(|| config.microphone.clone()));
     let (send, rx) = futures::channel::mpsc::unbounded();
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    let view = json!({"id":id,"state":"starting","scale":config.scale,"textOnly":config.text_only,"microphone":config.microphone});
+    let view = json!({"id":id,"state":"starting","history":[],"scale":config.scale,"textOnly":config.text_only,"microphone":config.microphone});
     let s = Arc::new(Session {
         target: Default::default(),
         id,
@@ -152,11 +192,16 @@ fn start(app: AppHandle) -> Result<Value, String> {
         *SESSION.lock().unwrap() = None;
         BUSY.store(false, Ordering::Release);
         if result.is_err() {
-            *LAST_FAILURE.lock().unwrap() = Some("DeskDrive failed to start. Check Windows device permissions and model settings.".into());
+            let message = if s.snapshot()["state"] == "starting" {
+                "DeskDrive failed to start. Check Windows device permissions and model settings."
+            } else {
+                "DeskDrive lost its controller. Check the desktop before restarting the session."
+            };
+            *LAST_FAILURE.lock().unwrap() = Some(message.into());
             let _ = app.emit_to(
                 tauri::EventTarget::webview("ui"),
                 "deskdrive-failed",
-                "DeskDrive failed to start. Check Windows device permissions and model settings.",
+                message,
             );
         }
         notify(&app);
@@ -293,14 +338,13 @@ pub async fn desk_drive(
             return Ok(Value::Null);
         }
         "pause" => OverlayEvent::PauseClicked,
-        "resume" => OverlayEvent::ResumeClicked,
+        "resume" => {
+            s.change(|v| v["error"] = Value::Null);
+            OverlayEvent::ResumeClicked
+        }
         "edit" => OverlayEvent::BeginEdit,
         "cancel" => OverlayEvent::CancelEdit,
         "command" if !value.trim().is_empty() => {
-            s.change(|v| {
-                v["answer"] = Value::Null;
-                v["error"] = Value::Null
-            });
             OverlayEvent::SubmitCommand(value)
         }
         "confirm" if hud => OverlayEvent::ConfirmClicked(value.parse().map_err(err)?),
@@ -314,7 +358,7 @@ pub async fn desk_drive(
             hud::resize(
                 &app.get_webview_window(hud::LABEL).ok_or("HUD closed")?,
                 &s.config,
-                value == "true",
+                &value,
             )?;
             return Ok(Value::Null);
         }

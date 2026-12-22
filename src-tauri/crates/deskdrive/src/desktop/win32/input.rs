@@ -418,7 +418,7 @@ pub(super) fn events() -> BoxStream<'static, Result<InputEvent, DesktopError>> {
         let event = match rx.recv().await {
             Ok(event) => event.map_err(DesktopError::Backend),
             Err(broadcast::error::RecvError::Closed) => return None,
-            Err(error) => Err(DesktopError::Backend(error.to_string())),
+            Err(broadcast::error::RecvError::Lagged(_)) => Err(DesktopError::InputLagged),
         };
         Some((event, rx))
     }))

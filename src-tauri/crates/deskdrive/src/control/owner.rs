@@ -303,6 +303,7 @@ impl Owner {
                 }
                 Some(input) = inputs.next() => match input {
                     Ok(event) => self.input(event).await,
+                    Err(DesktopError::InputLagged) => self.pause_with_error(DesktopError::InputLagged).await,
                     Err(_) => { let _ = self.interrupt(Terminated).await; }
                 },
                 Some(event) = hud.next() => match event {
@@ -498,7 +499,15 @@ impl Owner {
             }
             InputKind::Key { pressed, .. } => pressed,
             // While reviewing, the user owns the pointer and must reach the Pill.
-            InputKind::Motion { dx, dy } => running && dx.hypot(dy) > self.config.deadband_px,
+            InputKind::Motion { dx, dy } => {
+                // A zero deadband opts into takeover even between commands.
+                let watching = running || (self.config.deadband_px == 0.
+                    && matches!(self.status.state, Ready | Listening));
+                if watching && dx.hypot(dy) > self.config.deadband_px {
+                    let _ = self.interrupt(Paused).await;
+                }
+                return;
+            }
             InputKind::Button {
                 pressed,
                 on_overlay,

@@ -187,6 +187,8 @@ pub trait Overlay: Send + Sync {
     /// Stop accepting cues from a cancelled turn before input cleanup awaits.
     fn invalidate_feedback(&self, _generation_id: u64) {}
     fn feedback(&self, _cue: HudCue) {}
+    /// Live audio can finish transcribing after the running scene is visible.
+    fn live_transcript(&self, _text: &str) {}
     fn hud_diagnostics(&self) -> Option<(f32, CaptureStrategy)> {
         None
     }

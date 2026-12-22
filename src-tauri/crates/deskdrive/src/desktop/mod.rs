@@ -270,6 +270,8 @@ pub struct Receipt {
 
 #[derive(Debug, Error)]
 pub enum DesktopError {
+    #[error("Input monitoring fell behind. Check the desktop before resuming.")]
+    InputLagged,
     #[error("Desktop unavailable: {0}")]
     Unavailable(String),
     #[error("Observation {0} no longer matches the display geometry")]

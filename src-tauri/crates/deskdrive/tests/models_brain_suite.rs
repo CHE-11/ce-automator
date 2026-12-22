@@ -338,7 +338,7 @@ async fn missing_reasoning_or_malformed_batch_never_publishes_an_action() {
         let model = brain::build(&p, Some("test")).unwrap();
         let server = tokio::spawn(async move {
             let request = Request::read(&listener).await;
-            let mut delta = json!({"tool_calls":[{"index":0,"id":"ok","function":{"name":"stop","arguments":"{}"}}]});
+            let mut delta = json!({"tool_calls":[{"index":0,"id":"ok","function":{"name":"clear","arguments":"{}"}}]});
             if !missing {
                 delta["reasoning_content"] = json!("safe");
                 delta["tool_calls"].as_array_mut().unwrap().push(
@@ -1338,7 +1338,7 @@ async fn deepseek_advances_scene_only_with_accepted_screens_and_sees_tool_result
         assert_eq!(message["role"], "tool");
         assert_eq!(message["tool_call_id"], "retry");
         assert_eq!(message["content"][1]["image_url"]["detail"], "low");
-        follow.chat(&[json!({"tool_calls":[{"index":0,"id":"finish","function":{"name":"stop","arguments":"{}"}}]})],"tool_calls").await;
+        follow.chat(&[json!({"tool_calls":[{"index":0,"id":"finish","function":{"name":"clear","arguments":"{}"}}]})],"tool_calls").await;
     });
     run(
         &*model,
@@ -2999,19 +2999,13 @@ async fn live_cooldown_expiry_drains_cached_and_fresh_observations_before_eof() 
 }
 
 #[tokio::test]
-async fn chat_tools_distinguish_stop_from_completion_and_normalize_string_query_prefix() {
+async fn chat_tools_exclude_session_stop_and_normalize_string_query_prefix() {
     let listener = bind().await;
     let model = brain::build(&profile(&listener, "openai-compat"), None).unwrap();
     let server = tokio::spawn(async move {
         let req = Request::read(&listener).await;
         let tools = req.json()["tools"].as_array().unwrap().clone();
-        let stop_desc = tools
-            .iter()
-            .find(|t| t["function"]["name"] == "stop")
-            .unwrap()["function"]["description"]
-            .as_str()
-            .unwrap()
-            .to_owned();
+        assert!(!tools.iter().any(|t| t["function"]["name"] == "stop"));
         let click_desc = tools
             .iter()
             .find(|t| t["function"]["name"] == "click")
@@ -3019,7 +3013,6 @@ async fn chat_tools_distinguish_stop_from_completion_and_normalize_string_query_
             .as_str()
             .unwrap()
             .to_owned();
-        assert!(stop_desc.contains("Never call stop to complete"));
         assert!(click_desc.contains("uncertain"));
         req.chat(
             &[

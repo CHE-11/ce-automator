@@ -50,6 +50,7 @@ impl<T> Events<T> {
 #[derive(Default)]
 pub struct Harness {
     pub input: Events<InputEvent>,
+    pub input_errors: Events<DesktopError>,
     pub hud: Events<OverlayEvent>,
     pub tokens: Mutex<Vec<CancellationToken>>,
     pub actuator: tokio::sync::Mutex<()>,
@@ -91,8 +92,12 @@ pub fn config() -> ControlConfig {
 
 impl Harness {
     pub async fn start(self: &Arc<Self>) -> ControlHandle {
+        self.start_with_config(config()).await
+    }
+
+    pub async fn start_with_config(self: &Arc<Self>, options: ControlConfig) -> ControlHandle {
         start_control(
-            config(),
+            options,
             self.clone(),
             self.clone(),
             Some(self.clone()),
@@ -206,7 +211,7 @@ impl DesktopBackend for Harness {
 
     fn events(&self) -> BoxStream<'static, Result<InputEvent, DesktopError>> {
         self.log("monitor");
-        self.input.stream().map(Ok).boxed()
+        stream::select(self.input.stream().map(Ok), self.input_errors.stream().map(Err)).boxed()
     }
 
     fn release_all_inputs(&self) -> BoxFuture<'_, Result<(), DesktopError>> {

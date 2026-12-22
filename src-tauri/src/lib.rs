@@ -3120,6 +3120,7 @@ pub fn run() {
         })
         .invoke_handler(guest::guard(tauri::generate_handler![
             desk_drive::desk_drive,
+            desk_drive::desk_drive_debug,
             desk_drive::credentials::desk_drive_credentials,
             desk_drive::credentials::save_desk_drive_key,
             desk_drive::credentials::remove_desk_drive_key,

@@ -167,12 +167,6 @@ pub(super) fn declarations(motor: super::MotorMode) -> Vec<Value> {
             &["ms"],
         ),
         function(
-            "stop",
-            "Shut down and exit the DeskDrive assistant session immediately. Never call stop to complete a normal user request; finish by responding to the user with no tool calls instead.",
-            json!({}),
-            &[],
-        ),
-        function(
             "circle",
             &drawing("Draw a circle at a point in [0,1] with radius_px > 0."),
             json!({"center":point,"radius_px":{"type":"number","description":"Radius in pixels, greater than zero."}}),
@@ -225,6 +219,14 @@ pub(super) fn declarations(motor: super::MotorMode) -> Vec<Value> {
             &["intent", "target", "expected_effect"],
         ),
     ]
+}
+
+#[test]
+fn model_tools_cannot_end_the_session() {
+    let tools = chat_declarations(super::MotorMode::Direct);
+    assert!(tools.iter().any(|tool| tool["name"] == "click"));
+    assert!(!tools.iter().any(|tool| tool["name"] == "stop"));
+    assert!(update("stop", json!({})).is_err());
 }
 
 pub(super) fn chat_declarations(motor: super::MotorMode) -> Vec<Value> {
@@ -470,7 +472,6 @@ fn parse(name: &str, args: &Value) -> Result<Update, ModelError> {
             &args["ms"],
             "ms must be a nonnegative integer in milliseconds",
         )?)),
-        "stop" => Action::Stop,
         "clear" => Action::Clear,
         "move" => Action::Move {
             target: target(&args["target"], "target")?,

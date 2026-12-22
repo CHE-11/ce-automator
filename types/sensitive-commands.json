@@ -1,7 +1,7 @@
 [
   "set_ai_key", "clear_ai_key", "ai_key_status",
   "set_automation_secret", "clear_automation_secret",
-  "desk_drive_credentials", "save_desk_drive_key", "remove_desk_drive_key",
+  "desk_drive_debug", "desk_drive_credentials", "save_desk_drive_key", "remove_desk_drive_key",
   "export_profile_archive", "import_profile_archive",
   "mcp_status", "regenerate_mcp_token",
   "list_cookies", "set_cookie", "list_local_storage", "set_local_storage"

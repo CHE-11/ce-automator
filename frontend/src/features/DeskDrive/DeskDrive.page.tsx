@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Activity, AudioLines, Braces, Cpu, KeyRound, Monitor, Volume2 } from "lucide-react";
+import { Activity, AudioLines, Braces, Bug, Cpu, KeyRound, Monitor, Volume2 } from "lucide-react";
+import { DeskDriveDebug } from "./DeskDriveDebug";
 import type { DeskDriveConfig } from "@type/browser";
 import { deskDrive, getSettings, saveSettings } from "@/lib/browser-client";
 import { useDeskDrive } from "@/lib/useDeskDrive";
@@ -21,6 +22,7 @@ const panels = [
   ["Appearance", Monitor, "Position and size the floating controls."],
   ["Credentials", KeyRound, "Save API keys and assign them to model profiles."],
   ["Advanced", Braces, "Edit the underlying routing configuration."],
+  ["Debug", Bug, "Inspect model requests and streaming responses as they arrive."],
 ] as const;
 
 export default function DeskDrivePage() {
@@ -88,6 +90,7 @@ function Preferences({ saved }: { saved: DeskDriveConfig }) {
      </header>
      <fieldset id="desk-drive-fields" disabled={saving} className={cn("grid min-w-0 gap-5",
        name !== "Performance" && name !== "Models" && "rounded-xl border border-zinc-800 bg-zinc-900/60 p-5")}>
+      {name==="Debug" && <DeskDriveDebug />}
       {name==="Voice" && <>
        <div id="desk-drive-audio-header" className="flex items-center justify-between gap-3">
         <h3 id="desk-drive-audio-heading" className="font-semibold text-white">Voice and audio</h3>

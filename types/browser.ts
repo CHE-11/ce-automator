@@ -771,8 +771,24 @@ export type DeskDriveConfig = {
 };
 export type DeskDriveMicResult = { text: string; peak: number; error: string | null };
 export type DeskDriveMicUpdate = { id: number } & Partial<DeskDriveMicResult>;
+export interface DeskDriveDebugFeed {
+  enabled: boolean;
+  revision: number;
+  rows: {
+    id: number;
+    turn: number;
+    request: number;
+    at: number;
+    kind: string;
+    text: string;
+    model: string;
+    elapsed: number | null;
+  }[];
+}
+
 export type DeskDriveAction = "start" | "stop" | "status" | "devices" | "inputLevels" | "test" | "pause" | "resume" | "edit" | "command" | "cancel" | "confirm" | "reject" | "mic" | "mute" | "expand" | "settings" | "playback" | "meter" | "stopMeter";
 export type DeskDriveSession = {
+  history?: {command: string | null; answer: string | null}[];
   id: number;
   state: "idle" | "starting" | "ready" | "listening" | "running" | "paused" | "editing" | "reviewing" | "terminated" | "offline";
   level?: number;

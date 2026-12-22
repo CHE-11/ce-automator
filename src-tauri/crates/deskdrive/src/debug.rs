@@ -45,6 +45,7 @@ pub struct Entry {
     pub target: Option<(crate::desktop::NormPoint, Option<Rect>)>,
 }
 struct History {
+    revision: u64,
     start: Instant,
     turn_start: Instant,
     turn: u64,
@@ -65,6 +66,7 @@ struct History {
 impl Default for History {
     fn default() -> Self {
         Self {
+            revision: 0,
             start: Instant::now(),
             turn_start: Instant::now(),
             turn: 0,
@@ -115,6 +117,7 @@ impl History {
         elapsed: Option<Duration>,
     ) {
         self.next += 1;
+        let media = if self.limit == 0 { None } else { media };
         self.bytes += media.as_ref().map_or(0, Media::size);
         self.rows.push_back(Entry {
             id: self.next,
@@ -257,12 +260,15 @@ fn lock() -> std::sync::MutexGuard<'static, History> {
 pub fn configure(enabled: bool, turns: u64, mb: usize) {
     let mut h = lock();
     h.turns = turns.clamp(1, 200);
-    h.limit = mb.clamp(1, 512) << 20;
+    // A zero media budget keeps only text and frame descriptions.
+    h.limit = mb.min(512) << 20;
     h.trim();
+    h.revision += 1;
     ACTIVE.store(enabled, Ordering::Release);
 }
 pub fn clear() {
     let mut h = lock();
+    h.revision += 1;
     h.rows.clear();
     h.bytes = 0;
     h.bounds = None;
@@ -276,11 +282,23 @@ pub fn clear() {
 pub fn snapshot() -> Vec<Entry> {
     lock().rows.iter().cloned().collect()
 }
+
+// Streaming deltas can modify earlier rows without changing the last entry ID.
+pub fn recent_since(revision: Option<u64>) -> Option<(u64, bool, Vec<Entry>)> {
+    let h = lock();
+    if revision == Some(h.revision) {
+        return None;
+    }
+    let rows = h.rows.iter().rev().take(100).cloned().collect();
+    Some((h.revision, enabled(), rows))
+}
+
 fn record(f: impl FnOnce(&mut History)) {
     if enabled() {
         let mut h = lock();
         if enabled() {
             f(&mut h);
+            h.revision += 1;
             drop(h);
             let wake = REPAINT.lock().unwrap().clone();
             if let Some(wake) = wake {
@@ -338,6 +356,9 @@ pub fn delta(kind: &'static str, text: &str) {
 }
 pub fn audio(kind: &'static str, pcm: &[i16], rate: u32) {
     record(|h| {
+        if h.limit == 0 {
+            return;
+        }
         if let Some(row) = h
             .rows
             .iter_mut()
@@ -696,6 +717,23 @@ pub fn finish() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn text_feed_tracks_stream_edits_and_clear() {
+        configure(true, 10, 0);
+        request("Test", &serde_json::json!({"input":"data:image/png;base64,abc"}));
+        response(&serde_json::json!({"delta":"one"}));
+        let (revision, active, rows) = recent_since(None).unwrap();
+        assert!(active && rows.iter().all(|row| row.media.is_none()));
+        assert!(rows.iter().any(|row| row.kind == "Sent image"));
+        assert!(recent_since(Some(revision)).is_none());
+        response(&serde_json::json!({"delta":"two"}));
+        let (next, _, updated) = recent_since(Some(revision)).unwrap();
+        assert_eq!(updated[0].id, rows[0].id);
+        assert!(updated[0].text.contains("one") && updated[0].text.contains("two"));
+        clear();
+        assert!(recent_since(Some(next)).unwrap().2.is_empty());
+        configure(false, 50, 128);
+    }
     #[test]
     fn history_merges_streams_and_expires_media_first() {
         let mut h = History {

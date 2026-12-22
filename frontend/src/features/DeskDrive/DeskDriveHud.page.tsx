@@ -1,38 +1,65 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Mic, MicOff, Pause, Play, Settings, Square, ArrowUp } from "lucide-react";
 import { useDeskDrive, useMicrophones } from "@/lib/useDeskDrive";
 import { deskDrive } from "@/lib/browser-client";
 import { cn } from "@/lib/cn";
 
-const button = "grid size-8 place-items-center rounded-lg hover:bg-white/10 focus-visible:ring-2";
+const button = "grid size-8 place-items-center rounded-full hover:bg-white/10 focus-visible:ring-2";
+const userBubble = "ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-sm bg-blue-600 px-3 py-2";
+const agentBubble = "mr-auto w-fit max-w-[85%] rounded-2xl rounded-bl-sm bg-white/10 px-3 py-2";
 export default function DeskDriveHud() {
   const {session:s,send,error}=useDeskDrive();
   const devices=useMicrophones();
   const [expanded,setExpanded]=useState(false);
+  const [docked,setDocked]=useState(false);
+  const [hovered,setHovered]=useState(false);
+  const transcript=useRef<HTMLDivElement>(null);
   const [text,setText]=useState("");
   const open=expanded || !!s.review || !!error;
+  const tucked=docked && !hovered && !s.review && !error && s.state!=="editing";
+  const mode=tucked?"tucked":docked?(open?"top-expanded":"top-bar"):String(open);
+  const level=s.muted || s.textOnly ? 0 : Math.min(100,Math.max(0,s.level??0));
   useEffect(()=>{document.title="DeskDrive";},[]);
   useEffect(()=>{
-    if(s.id) void deskDrive("expand",s.id,String(open)).catch(()=>{});
-  },[open,s.id]);
+    if(s.id) void deskDrive("expand",s.id,mode).catch(()=>setDocked(false));
+  },[mode,s.id]);
+  useEffect(()=>{
+    const el=transcript.current;
+    if(el) el.scrollTop=el.scrollHeight;
+  },[open,tucked,s.command,s.partial,s.answer,s.action,error]);
   const paused=s.state==="paused" || s.state==="editing";
-  return <main id="desk-drive-hud" className="flex h-screen flex-col overflow-hidden border border-zinc-700 bg-zinc-950 text-sm text-zinc-100"
+  return <main id="desk-drive-hud" onPointerLeave={()=>setHovered(false)}
+    className={cn("flex h-screen flex-col overflow-hidden border border-white/20 bg-linear-to-br from-slate-800/85 to-zinc-950/80 text-sm text-white shadow-[inset_0_1px_0_#ffffff24] backdrop-blur-xl",docked?"rounded-b-3xl":"rounded-[26px]")}
     style={{zoom:(s.scale??100)/100,height:10000/(s.scale??100)+"vh"}}>
+    {tucked ? <button id="desk-drive-reveal" title="Show DeskDrive" className="grid h-full place-items-center"
+      onPointerEnter={()=>setHovered(true)} onClick={()=>setHovered(true)}><ChevronDown size={17}/></button> :
     <header id="desk-drive-bar" className="flex h-14 shrink-0 items-center gap-2 px-3">
+      <button id="desk-drive-dock" className={button} title={docked?"Undock DeskDrive":"Dock to top"} aria-pressed={docked}
+        onClick={()=>{setHovered(false);setDocked(!docked);}}>{docked?<ChevronDown size={17}/>:<ChevronUp size={17}/>}</button>
       <span id="desk-drive-dot" className={cn("size-2 rounded-full bg-emerald-400",paused && "bg-amber-400")} />
       <button id="desk-drive-expand" title="Toggle transcript and keyboard" onClick={()=>setExpanded(!expanded)} className="flex flex-1 items-center gap-2 capitalize">
         {s.speaking?"Speaking":s.state}{open?<ChevronUp size={15}/>:<ChevronDown size={15}/>}
       </button>
-      <meter id="desk-drive-meter" aria-label="Microphone level" className="w-16" value={s.level??0} max={100}/>
-      <button id="desk-drive-mute" disabled={s.textOnly} className={button} title={s.muted?"Unmute":"Mute"} onClick={()=>void send("mute",String(!s.muted))}>{s.muted?<MicOff size={17}/>:<Mic size={17}/>}</button>
-      <button id="desk-drive-pause" disabled={!!s.review} className={button} title={paused?"Resume":"Pause and cancel current action"} onClick={()=>void send(paused?"resume":"pause")}>{paused?<Play size={17}/>:<Pause size={17}/>}</button>
+      <button id="desk-drive-mute" disabled={s.textOnly} className={cn(button,"disabled:opacity-40")} title={s.muted?"Unmute":"Mute"} onClick={()=>void send("mute",String(!s.muted))}>
+        {s.muted?<MicOff size={20}/>:<span id="desk-drive-meter" className="relative" role="meter" aria-label="Microphone level" aria-valuenow={level} aria-valuemin={0} aria-valuemax={100}>
+          <Mic size={22}/>
+          <Mic size={22} fill="currentColor" className="absolute inset-0 text-emerald-400 transition-[clip-path] duration-100" style={{clipPath:`inset(${100-level}% 0 0)`}}/>
+        </span>}
+      </button>
       <button id="desk-drive-settings" className={button} title="DeskDrive settings" onClick={()=>void send("settings")}><Settings size={17}/></button>
+      <button id="desk-drive-pause" disabled={!!s.review} className={button} title={paused?"Resume":"Pause and cancel current action"} onClick={()=>void send(paused?"resume":"pause")}>{paused?<Play size={17}/>:<Pause size={17}/>}</button>
       <button id="desk-drive-stop" className={cn(button,"bg-red-500/15 text-red-400")} title="Stop DeskDrive" onClick={()=>void send("stop")}><Square size={14} fill="currentColor"/></button>
-    </header>
-    {open && <section id="desk-drive-details" className="flex min-h-0 flex-1 flex-col gap-3 border-t border-white/10 p-4">
-      <div id="desk-drive-transcript" aria-live="polite" className="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words">
-        <p id="desk-drive-user" className="mb-2 text-sky-300">{s.partial || s.command || "Speak or type a command"}</p>
-        <p id="desk-drive-answer">{s.answer}</p>
+    </header>}
+    {open && !tucked && <section id="desk-drive-details" className="flex min-h-0 flex-1 flex-col gap-3 border-t border-white/10 p-4">
+      <div id="desk-drive-transcript" ref={transcript} aria-live="polite" className="min-h-0 flex-1 space-y-2 overflow-y-auto whitespace-pre-wrap break-words">
+        {s.history?.map((turn,i)=><div key={i} className="space-y-2">
+          {turn.command && <p className={userBubble}>{turn.command}</p>}
+          {turn.answer && <p className={agentBubble}>{turn.answer}</p>}
+        </div>)}
+        {!s.history?.length && !s.command && !s.partial && !s.answer && <p className="text-zinc-300">Speak or type a command</p>}
+        {s.command && <p id="desk-drive-user" className={userBubble}>{s.command}</p>}
+        {s.answer && <p id="desk-drive-answer" className={agentBubble}>{s.answer}</p>}
+        {s.partial && <p className={cn(userBubble,"opacity-80")}>{s.partial}</p>}
         <p id="desk-drive-action" className="text-xs text-zinc-400">{s.action}</p>
         <p id="desk-drive-error" className="text-red-300">{error}</p>
       </div>

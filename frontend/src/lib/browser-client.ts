@@ -1,8 +1,12 @@
 import { LogicalSize } from "@tauri-apps/api/dpi";
 import { emit, emitTo, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import type { DeskDriveKeyInput, DeskDriveKeyStatus } from "@type/browser";
+import type { DeskDriveDebugFeed, DeskDriveKeyInput, DeskDriveKeyStatus } from "@type/browser";
 import type { DeskDriveAction, DeskDriveMicResult, DeskDriveMicUpdate, DeskDriveSession } from "@type/browser";
+
+export function deskDriveDebug(action: "read" | "start" | "stop" | "clear", revision?: number) {
+  return invoke<DeskDriveDebugFeed | null>("desk_drive_debug", { action, revision });
+}
 
 export function deskDriveCredentials(routes: string) {
   return invoke<DeskDriveKeyStatus>("desk_drive_credentials", { routes });

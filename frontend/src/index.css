@@ -428,6 +428,9 @@ html[data-popup="true"] body {
 /* Toast webviews are transparent; the pill itself carries the surface. Keep overflow clipped
  * so the entrance translate cannot create a scrollbar that jumps the text. Override the popup
  * zinc fill or an empty bar flashes before the animated toast appears. */
+html:has(#desk-drive-hud),
+body:has(#desk-drive-hud),
+#root:has(#desk-drive-hud),
 html[data-toast="true"],
 html[data-toast="true"] body,
 html[data-toast="true"] #root {

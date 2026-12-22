@@ -339,6 +339,42 @@ async fn until_logged(io: &Harness, entry: &str) {
 }
 
 #[tokio::test]
+async fn input_backlog_pauses_without_ending_the_session() {
+    let io = Arc::new(Harness::default());
+    let control = io.start().await;
+    let active = control.clone();
+    let pending = tokio::spawn(async move {
+        submit(&active, Update::Ready(Action::Text("slow".into()))).await
+    });
+    until_logged(&io, "holding").await;
+    io.input_errors.push(DesktopError::InputLagged);
+    until_state(&control, SessionState::Paused).await;
+    assert!(pending.await.unwrap().is_err());
+    control.resume().await.unwrap();
+    control.command("scroll down 5".into()).await.unwrap();
+}
+
+#[tokio::test]
+async fn one_pixel_of_physical_motion_pauses_deskdrive() {
+    let io = Arc::new(Harness::default());
+    let control = io.start_with_config(ControlConfig { deadband_px: 0., ..config() }).await;
+    io.physical(InputKind::Motion { dx: 0., dy: -1. });
+    until_state(&control, SessionState::Paused).await;
+    control.resume().await.unwrap();
+    let active = control.clone();
+    let pending = tokio::spawn(async move {
+        submit(&active, Update::Ready(Action::Text("slow".into()))).await
+    });
+    until_logged(&io, "holding").await;
+    io.physical(InputKind::Motion { dx: 0., dy: 0. });
+    assert_eq!(control.status().await.unwrap().state, SessionState::Running);
+    io.physical(InputKind::Motion { dx: 1., dy: 0. });
+    until_state(&control, SessionState::Paused).await;
+    assert!(pending.await.unwrap().is_err());
+    control.resume().await.unwrap();
+}
+
+#[tokio::test]
 async fn only_physical_motion_over_the_deadband_cancels_even_a_blocked_actuator() {
     let io = Arc::new(Harness::default());
     let control = io.start().await;

@@ -664,6 +664,7 @@ impl Owner {
                     self.voice_command(command).await;
                 } else if !text.trim().is_empty() {
                     self.resume_prompt = None;
+                    self.overlay.live_transcript(&text);
                     self.hud_command = Some(Arc::from(text));
                 }
             }
