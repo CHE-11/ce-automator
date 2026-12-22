@@ -6,16 +6,16 @@ type SettingsNavSection = {
   title: string;
 };
 
-const TOOL_SECTION_IDS = ["settings-adblock", "settings-ai", "settings-automation", "settings-mcp"] as const;
-
-export function SettingsNavigation({ sections, enabled }: { sections: readonly SettingsNavSection[]; enabled: boolean }) {
+export function SettingsNavigation({ sections, enabled, agentSetup }: {
+  sections: readonly SettingsNavSection[];
+  enabled: boolean;
+  agentSetup: boolean;
+}) {
   const [activeId, setActiveId] = useState<string | undefined>(sections[0]?.id);
   const visibleKey = sections.map((section) => section.id).join("|");
   const currentId = sections.some((section) => section.id === activeId) ? activeId : sections[0]?.id;
-  const toolIds = new Set<string>(TOOL_SECTION_IDS);
-  const mainSections = sections.filter((section) => !toolIds.has(section.id));
-  const toolSections = TOOL_SECTION_IDS.flatMap((id) => sections.filter((section) => section.id === id));
-  const toolsActive = toolSections.some((section) => section.id === currentId);
+  const mainSections = sections
+    .map((section) => section.id === "settings-ai" ? { ...section, title: "AI" } : section);
 
   useEffect(() => {
     if (!enabled) {
@@ -75,9 +75,9 @@ export function SettingsNavigation({ sections, enabled }: { sections: readonly S
   }, [enabled, visibleKey]);
 
   return (
-    <PageNav id="settings-page" page="settings" label="Settings" lockHorizontalScroll>
+    <PageNav id="settings-page" page="settings" activePage={agentSetup ? "agent-ai-settings" : "settings"} label="Settings" lockHorizontalScroll>
       {enabled && sections.length > 0 ? (
-        <div id="settings-page-nav-outline" className="mb-1 ml-3.5 flex flex-col gap-1 border-l border-zinc-800 py-0.5 pl-1.5">
+        <div id="settings-page-nav-outline" className="ml-3 flex flex-col gap-0.5 border-l border-zinc-800 pl-1">
           {mainSections.map((section) => (
             <button
               key={section.id}
@@ -93,38 +93,6 @@ export function SettingsNavigation({ sections, enabled }: { sections: readonly S
               </span>
             </button>
           ))}
-          {toolSections.length > 0 ? (
-            <div id="settings-page-nav-tools" className="flex flex-col gap-1">
-              <button
-                id="settings-page-nav-outline-settings-tools"
-                type="button"
-                title="Tools"
-                className={pageNavOutlineClass(toolsActive)}
-                onClick={() => document.getElementById(toolSections[0].id)?.scrollIntoView({ behavior: "smooth", block: "start" })}
-              >
-                <span id="settings-page-nav-outline-settings-tools-label" className="min-w-0 flex-1 truncate">
-                  Tools
-                </span>
-              </button>
-              <div id="settings-page-nav-tools-items" className="ml-2 flex flex-col gap-1 border-l border-zinc-800 py-0.5 pl-1.5">
-                {toolSections.map((section) => (
-                  <button
-                    key={section.id}
-                    id={`settings-page-nav-outline-${section.id}`}
-                    type="button"
-                    title={section.title}
-                    aria-current={section.id === currentId ? "location" : undefined}
-                    className={pageNavOutlineClass(section.id === currentId)}
-                    onClick={() => document.getElementById(section.id)?.scrollIntoView({ behavior: "smooth", block: "start" })}
-                  >
-                    <span id={`settings-page-nav-outline-${section.id}-label`} className="min-w-0 flex-1 truncate">
-                      {section.title}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : null}
         </div>
       ) : null}
     </PageNav>

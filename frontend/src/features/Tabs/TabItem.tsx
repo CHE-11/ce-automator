@@ -303,8 +303,9 @@ export function TabItem({
             aria-label={grouped ? "Close selected tabs" : `Close ${tab.title}`}
             className={cn(
               "inline-flex h-[var(--tab-close)] shrink-0 items-center justify-center rounded p-0 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-100",
-              "w-[var(--tab-close)]",
-              closeShown ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0",
+              closeShown
+                ? "pointer-events-auto w-[var(--tab-close)] opacity-100"
+                : "pointer-events-none -ml-2 w-0 overflow-hidden opacity-0",
               !(closeShown && underPointer.instant) && "motion-safe:transition-opacity duration-[50ms] ease-out",
               "focus-visible:pointer-events-auto focus-visible:ml-0 focus-visible:w-[var(--tab-close)] focus-visible:overflow-visible focus-visible:opacity-100",
               focusRing,

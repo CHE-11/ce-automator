@@ -1,0 +1,46 @@
+/* Keep native keyboard navigation and the standard picker on older WebView2 builds. */
+@supports (appearance: base-select) {
+  #desk-drive-fields select, #desk-drive-fields select::picker(select) {
+    appearance: base-select;
+  }
+  #desk-drive-fields select::picker-icon { display: none; }
+  #desk-drive-fields select::picker(select) {
+    margin-block: 4px;
+    padding: 4px;
+    border: 1px solid #ffffff20;
+    border-radius: 10px;
+    background: #222531;
+    color: #e4e4e7;
+    box-shadow: 0 12px 36px #0006;
+    font-size: 13px;
+  }
+  #desk-drive-fields option {
+    padding: 7px 10px;
+    border-radius: 6px;
+  }
+  #desk-drive-fields option:checked { color: #bbb7ff; }
+  #desk-drive-fields option:is(:hover, :focus-visible) { background: #ffffff10; }
+}
+
+#desk-drive-fields input[type="range"] {
+  display: block;
+  width: 100%;
+  margin-block: 12px 6px;
+  appearance: none;
+  height: 5px;
+  background: #414554;
+  border-radius: 999px;
+  cursor: pointer;
+}
+#desk-drive-fields input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border: 2px solid #a29bff;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 1px 4px #0006;
+}
+#desk-drive-fields input[type="range"]:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 4px #918bff44;
+}

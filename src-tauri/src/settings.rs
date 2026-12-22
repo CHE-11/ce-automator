@@ -443,6 +443,8 @@ fn normalize_file_handlers(handlers: Vec<FileHandler>) -> Vec<FileHandler> {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct BrowserSettings {
+    #[serde(default, alias = "deskDive", deserialize_with = "crate::desk_drive::read_config")]
+    pub desk_drive: crate::desk_drive::Config,
     #[serde(alias = "searchProvider")]
     pub search_engine: String,
     /// Used when `search_engine` is `custom`. `%s` is replaced with the query.
@@ -1263,6 +1265,7 @@ impl PageMarkdownSettings {
 impl Default for BrowserSettings {
     fn default() -> Self {
         Self {
+            desk_drive: Default::default(),
             search_engine: "google".into(),
             custom_search_url: String::new(),
             home_page: paths::BOOKMARKS.into(),

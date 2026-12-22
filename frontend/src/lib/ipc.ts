@@ -3,6 +3,7 @@ import { listen as tauriListen, type EventCallback, type EventName, type Options
 import type { DebugIpcRecord } from "@type/browser";
 import { debugCaptureLabel, debugCaptureOn } from "./debug-capture";
 import { recordIpc } from "./performance";
+import sensitiveCommands from "@type/sensitive-commands.json";
 
 /**
  * `invoke` and `listen` for `browser-client.ts`. While the Debug HUD extension is on, every call
@@ -74,10 +75,11 @@ export function invoke<T>(cmd: string, args?: InvokeArgs, options?: InvokeOption
   }
   const startedAt = Date.now();
   const start = performance.now();
-  const argsPreview = preview(args).text;
+  const sensitive = sensitiveCommands.includes(cmd);
+  const argsPreview = sensitive ? "" : preview(args).text;
   return tauriInvoke<T>(cmd, args, options).then(
     (result) => {
-      const shown = preview(result);
+      const shown = sensitive ? { text: "", bytes: 0 } : preview(result);
       record({
         kind: "invoke",
         name: cmd,
@@ -100,7 +102,7 @@ export function invoke<T>(cmd: string, args?: InvokeArgs, options?: InvokeOption
         ok: false,
         argsPreview,
         resultPreview: "",
-        error: errorText(reason),
+        error: sensitive ? "" : errorText(reason),
         bytes: 0,
       });
       throw reason;

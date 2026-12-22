@@ -1,4 +1,5 @@
 import { useMemo, type RefObject } from "react";
+import { isAgentSetting } from "./settings-route";
 import {
   activateTab,
   clearSiteCache,
@@ -58,10 +59,11 @@ function toolOpensPopup(id: string, hasTab: boolean) {
   }
 }
 
-/** Opens a ce://settings row, reusing an open settings tab. */
+/** Reuse a tab only for the settings page that owns this row. */
 async function openSetting(tabs: TabInfo[], id: string) {
-  const url = `ce://settings?focus=${encodeURIComponent(id)}`;
-  const open = tabs.find((tab) => tab.url.startsWith("ce://settings"));
+  const page = isAgentSetting(id) ? "ce://agent-ai-settings" : "ce://settings";
+  const url = `${page}?focus=${encodeURIComponent(id)}`;
+  const open = tabs.find((tab) => tab.url.split("?")[0] === page);
   if (open) {
     await activateTab(open.id);
     return navigate(open.id, url);

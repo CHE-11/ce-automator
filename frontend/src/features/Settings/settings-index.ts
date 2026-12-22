@@ -50,6 +50,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { id: "settings-bookmark-styles-link", label: "Fine-tune styles", section: "settings-bookmarks", keywords: "styles editor height icon padding menu text size rem folder" },
   { id: "settings-bookmarks-bar", label: "Show bookmarks bar", section: "settings-bookmarks", keywords: "ctrl+shift+b" },
   { id: "settings-bookmarks-bar-folder-icons", label: "Show folder icons on the bookmarks bar", section: "settings-bookmarks", keywords: "folders" },
+  { id: "settings-deskdrive", label: "DeskDrive", section: "settings-deskdrive", keywords: "voice speaker audio microphone desktop capture safety model provider routing hud speech synthesis performance verification dexter vlx credentials" },
   { id: "settings-ai-provider", label: "AI provider", section: "settings-ai", keywords: "tools openai claude ollama assistant" },
   { id: "settings-ai-endpoint", label: "AI endpoint", section: "settings-ai", keywords: "tools openai ollama" },
   { id: "settings-ai-model", label: "AI model", section: "settings-ai", keywords: "tools text model openai claude price" },

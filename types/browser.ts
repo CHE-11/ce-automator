@@ -750,7 +750,46 @@ export type ToolbarPlacement = {
   ab: boolean;
 };
 
+export type DeskDriveKeyStatus = {
+  entries: [slot: string, label: string][];
+  profiles: { role: string; adapter: string; provider: string; origin: string; required: boolean }[] | null;
+};
+export type DeskDriveKeyInput = { slot: string; label: string; key: string; approvedOrigin?: string };
+
+export type DeskDriveConfig = {
+  routes: string;
+  credentials: Record<string, string>;
+  microphone: string;
+  textOnly: boolean;
+  synthesis: string;
+  voice: string;
+  speechModel: string;
+  speechEndpoint: string;
+  scale: number;
+  offset: number;
+  bottom: boolean;
+};
+export type DeskDriveMicResult = { text: string; peak: number; error: string | null };
+export type DeskDriveMicUpdate = { id: number } & Partial<DeskDriveMicResult>;
+export type DeskDriveAction = "start" | "stop" | "status" | "devices" | "inputLevels" | "test" | "pause" | "resume" | "edit" | "command" | "cancel" | "confirm" | "reject" | "mic" | "mute" | "expand" | "settings" | "playback" | "meter" | "stopMeter";
+export type DeskDriveSession = {
+  id: number;
+  state: "idle" | "starting" | "ready" | "listening" | "running" | "paused" | "editing" | "reviewing" | "terminated" | "offline";
+  level?: number;
+  muted?: boolean;
+  speaking?: boolean;
+  microphone?: string;
+  scale?: number;
+  textOnly?: boolean;
+  partial?: string;
+  command?: string;
+  answer?: string;
+  action?: string;
+  error?: string;
+  review?: {id: number; summary: string};
+};
 export type BrowserSettings = {
+  deskDrive: DeskDriveConfig;
   searchEngine: SearchEngine;
   customSearchUrl: string;
   homePage: string;

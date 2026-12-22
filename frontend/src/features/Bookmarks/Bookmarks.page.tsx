@@ -7,6 +7,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { FavIcon } from "@/components/FavIcon";
 import { SkeletonRows } from "@/components/Skeleton";
 import { IconButton } from "@/components/IconButton";
+import { PageNav } from "@/components/PageShell";
 import { canCopyBookmark, duplicateBookmarkLabel, useBookmarkClipboard } from "@/lib/bookmark-clipboard";
 import { deleteBookmark, deleteBookmarks, moveBookmark, createTab, importBookmarksHtml, exportBookmarksHtml, updateBookmark, addBookmark, checkBookmarkHealth, onBookmarkHealth, openFolderAsGroup, copyBookmark, duplicateBookmark, pasteBookmark } from "@/lib/browser-client";
 import { cn } from "@/lib/cn";
@@ -205,6 +206,15 @@ function dropChrome(drop: DropState | null, id: string, axis: "x" | "y") {
 
 export function BookmarksPage() {
   useAppearanceFromSettings();
+  return (
+    <div id="bookmarks-page" className="flex h-full bg-zinc-950 text-zinc-100">
+      <PageNav id="bookmarks-page" page="bookmarks" />
+      <BookmarkManager />
+    </div>
+  );
+}
+
+function BookmarkManager() {
   const tree = useBookmarks();
   const route = useRoute();
   const requestedFolder = route.kind === "page" ? route.params.get("folder") : null;
@@ -571,7 +581,7 @@ export function BookmarksPage() {
   const bulkMenu = menuTargets.length > 1;
 
   return (
-    <div id="bookmarks-page" className="flex h-full flex-col bg-zinc-950 text-zinc-100">
+    <div id="bookmarks-page-main" className="flex min-w-0 flex-1 flex-col">
       <header id="bookmarks-page-header" className="flex h-[var(--toolbar-height)] shrink-0 items-center gap-2 border-b border-zinc-800 px-3">
         <nav id="bookmarks-page-path" aria-label="Folder" className="flex min-w-0 items-center gap-0.5">
           {path.map((folder, index) => (

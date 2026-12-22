@@ -4,14 +4,14 @@ import { activateTab, createTab, navigate } from "@/lib/browser-client";
 import { cn } from "@/lib/cn";
 import { focusRing } from "@/lib/focus-ring";
 
-const AI_SETTINGS_URL = "ce://settings?focus=settings-ai";
+const AI_SETTINGS_URL = "ce://agent-ai-settings";
 const AGENT_PAGE_URL = "ce://agent";
 
 export type AgentPanelView = "run" | "runs" | "memory" | "training" | "diff" | "swarm" | "arena" | "inspector";
 
 /** Opens the AI/Agent settings section, reusing a settings tab in this window. */
 export function openAiSettings(tabs: TabInfo[]) {
-  const open = tabs.find((tab) => tab.url.startsWith("ce://settings"));
+  const open = tabs.find((tab) => tab.url.split("?")[0] === AI_SETTINGS_URL);
   if (!open) {
     void createTab(AI_SETTINGS_URL);
     return;

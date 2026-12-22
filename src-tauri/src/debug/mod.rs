@@ -359,11 +359,44 @@ pub(crate) fn next_id() -> u64 {
     feed().next_id
 }
 
+fn sensitive_command(name: &str) -> bool {
+    static NAMES: LazyLock<Vec<String>> = LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../../types/sensitive-commands.json"))
+            .expect("sensitive command policy")
+    });
+    NAMES.iter().any(|cmd| cmd == name)
+}
+
+fn redact_ipc(record: &mut DebugIpcRecord) {
+    if sensitive_command(&record.name) {
+        record.args_preview = String::new();
+        record.result_preview = String::new();
+        record.error = String::new();
+        record.bytes = 0;
+    }
+}
+
+#[test]
+fn credential_previews_are_removed() {
+    for name in ["set_ai_key", "set_automation_secret", "save_desk_drive_key"] {
+        let mut row = DebugIpcRecord {
+            name: name.into(), args_preview: "dummy-secret".into(),
+            result_preview: "dummy-secret".into(), error: "dummy-secret".into(),
+            ..Default::default()
+        };
+        redact_ipc(&mut row);
+        assert!(!serde_json::to_string(&row).unwrap().contains("dummy-secret"));
+        assert_eq!(row.name, name);
+    }
+    assert!(!sensitive_command("list_tabs"));
+}
+
 fn push_ipc(batch: Vec<DebugIpcRecord>) {
     #[cfg(debug_assertions)]
     crate::debug::performance::mark("ipc_batch");
     let mut feed = feed();
     for mut record in batch {
+        redact_ipc(&mut record);
         record.id = feed.next_id;
         feed.next_id += 1;
         feed.ipc.push(record.clone());

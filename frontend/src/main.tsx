@@ -1,7 +1,7 @@
 import "./lib/console-capture";
 import { lazy, Profiler, StrictMode, Suspense } from "react";
 import { startPerformanceTracking, recordCommit } from "./lib/performance";
-import { createRoot } from "react-dom/client";
+import { createRoot, type Root } from "react-dom/client";
 import { applyAppearance, applyFont, noteWindowsScheme, readAppearance, readFont } from "./lib/appearance";
 import { getUserStyles, getWindowsColorScheme, onUserStylesChanged, onWindowsColorScheme } from "./lib/browser-client";
 import { useGuestMode } from "./lib/useGuestMode";
@@ -16,6 +16,8 @@ const StepsRecorderPage = lazy(() => import("./features/StepsRecorder/StepsRecor
 const StepsControls = lazy(() => import("./features/StepsRecorder/StepsControls").then(m => ({ default: m.StepsControls })));
 const AgentPage = lazy(() => import("./built_in_extensions/agent/Agent.page").then((module) => ({ default: module.AgentPage })));
 const AgentPanelPage = lazy(() => import("./built_in_extensions/agent/AgentPanel.page").then((module) => ({ default: module.AgentPanelPage })));
+const DeskDrivePage = lazy(() => import("./features/DeskDrive/DeskDrive.page"));
+const DeskDriveHud = lazy(() => import("./features/DeskDrive/DeskDriveHud.page"));
 const DesktopHudPage = lazy(() => import("./built_in_extensions/agent/DesktopHud.page").then((module) => ({ default: module.DesktopHudPage })));
 const AutomationsPage = lazy(() => import("./built_in_extensions/automation/Automations.page").then((module) => ({ default: module.AutomationsPage })));
 const AutomationsPanelPage = lazy(() => import("./built_in_extensions/automation/AutomationsPanel.page").then((module) => ({ default: module.AutomationsPanelPage })));
@@ -39,21 +41,23 @@ const DebugHudPage = lazy(() => import("./built_in_extensions/debug-hud/DebugHud
 const DebugOutlinePage = lazy(() => import("./built_in_extensions/debug-hud/DebugOutline.page").then((module) => ({ default: module.DebugOutlinePage })));
 const HistoryPage = lazy(() => import("./features/History/History.page").then((module) => ({ default: module.HistoryPage })));
 
-if (import.meta.env.DEV) startPerformanceTracking();
-const appearance = readAppearance();
-applyAppearance(appearance.theme, appearance.colorMode);
-applyFont(readFont());
-applyZoom(readZoom());
+function initializeWebview() {
+  if (import.meta.env.DEV) startPerformanceTracking();
+  const appearance = readAppearance();
+  applyAppearance(appearance.theme, appearance.colorMode);
+  applyFont(readFont());
+  applyZoom(readZoom());
 
-void getWindowsColorScheme()
-  .then((scheme) => noteWindowsScheme(scheme))
-  .catch(() => undefined);
-void onWindowsColorScheme((scheme) => noteWindowsScheme(scheme));
+  void getWindowsColorScheme()
+    .then((scheme) => noteWindowsScheme(scheme))
+    .catch(() => undefined);
+  void onWindowsColorScheme((scheme) => noteWindowsScheme(scheme));
 
-void getUserStyles()
-  .then((styles) => applyUserStyles(styles.css))
-  .catch(() => undefined);
-void onUserStylesChanged((styles) => applyUserStyles(styles.css));
+  void getUserStyles()
+    .then((styles) => applyUserStyles(styles.css))
+    .catch(() => undefined);
+  void onUserStylesChanged((styles) => applyUserStyles(styles.css));
+}
 
 const GuestBrowser = lazy(() => import("./features/Guest/Guest.page").then(m => ({ default: m.GuestPage })));
 const GuestStart = lazy(() => import("./features/Guest/GuestStart.page").then(m => ({ default: m.GuestStartPage })));
@@ -85,6 +89,9 @@ function App() {
       return <HistoryPage />;
     case "network":
       return <NetworkPage tabId={Number(route.params.get("id"))} />;
+    case "desk-drive":
+      return <DeskDrivePage />;
+    case "agent-ai-settings":
     case "settings":
       return <SettingsPage />;
     case "styles":
@@ -141,6 +148,8 @@ function App() {
       return <DebugHudPage />;
     case "debug-outline":
       return <DebugOutlinePage params={route.params} />;
+    case "deskdrive-hud":
+      return <DeskDriveHud />;
     case "desktop-hud":
       return <DesktopHudPage />;
     default:
@@ -148,14 +157,19 @@ function App() {
   }
 }
 
-const root = document.getElementById("root");
+const root = document.getElementById("root") as (HTMLElement & { appRoot?: Root }) | null;
 if (!root) {
   throw new Error("Root element is missing");
 }
 
 // A website could frame the app origin to reach the browser commands. Framed copies render nothing.
 if (window.top === window.self) {
-  createRoot(root).render(
+  // Vite can evaluate this entry more than once in the same webview.
+  if (!root.appRoot) {
+    initializeWebview();
+    root.appRoot = createRoot(root);
+  }
+  root.appRoot.render(
     <StrictMode>
       <Suspense fallback={<div id="route-loading" className="size-full" aria-busy="true" />}>
         {import.meta.env.DEV ? <Profiler id="app" onRender={recordCommit}><App /></Profiler> : <App />}

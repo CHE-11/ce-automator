@@ -6,8 +6,10 @@ import { PageShell } from "@/components/PageShell";
 import { Skeleton, SkeletonRows } from "@/components/Skeleton";
 import { defaultSettings, saveSettings } from "@/lib/browser-client";
 import { useRoute } from "@/lib/route";
+import { isAgentSetting } from "@/lib/settings-route";
 import { useSettings } from "@/lib/use-browser";
 import { SETTINGS_INDEX } from "./settings-index";
+import { AdBlockSection } from "./sections/AdBlockSection";
 import { AppearanceSection } from "./sections/AppearanceSection";
 import { BookmarksSection } from "./sections/BookmarksSection";
 import { DownloadsSection } from "./sections/DownloadsSection";
@@ -24,8 +26,29 @@ import { SystemSection } from "./sections/SystemSection";
 import { TabsSection } from "./sections/TabsSection";
 import { UpdateSection } from "./sections/UpdateSection";
 import { ToolsSection } from "./sections/tools/ToolsSection";
+import { AiSection } from "./sections/tools/AiSection";
+import { AutomationSection, McpSection } from "./sections/tools/AutomationSection";
 
 export function SettingsPage() {
+  const route = useRoute();
+  const params = route.kind === "page" ? route.params : null;
+  const focusId = params?.get("focus") ?? null;
+  const legacyAgent = route.kind === "page" && route.page === "settings" &&
+    (focusId ? isAgentSetting(focusId) : params?.get("view") === "agent");
+  const agentSetup = legacyAgent || (route.kind === "page" && route.page === "agent-ai-settings");
+
+  useEffect(() => {
+    if (!legacyAgent) return;
+    const query = new URLSearchParams(params ?? undefined);
+    query.delete("view");
+    window.location.replace(`#/agent-ai-settings${query.size ? `?${query}` : ""}`);
+  }, [legacyAgent, params]);
+
+  return <SettingsView key={agentSetup ? "agent" : "settings"} agentSetup={agentSetup} focusId={focusId} />;
+}
+
+function SettingsView({ agentSetup, focusId }: { agentSetup: boolean; focusId: string | null }) {
+  const title = agentSetup ? "AI/Agent" : "Settings";
   const settings = useSettings();
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -49,16 +72,22 @@ export function SettingsPage() {
 
   const needle = query.trim();
   const loaded = settings !== null;
-  const visibleSections = SETTINGS_SECTIONS.filter((section) => !needle || matched[section.id] !== false);
-  const none = needle.length > 0 && SETTINGS_SECTIONS.every((section) => matched[section.id] === false);
-  const navigation = <SettingsNavigation sections={visibleSections} enabled={loaded} />;
+  const visibleSections = SETTINGS_SECTIONS.filter((section) =>
+    isAgentSetting(section.id) === agentSetup && (!needle || matched[section.id] !== false),
+  );
+  const none = needle.length > 0 && visibleSections.length === 0;
+  const navigation = (
+    <SettingsNavigation
+      sections={visibleSections.filter((section) => section.id !== "settings-deskdrive")}
+      enabled={loaded}
+      agentSetup={agentSetup}
+    />
+  );
 
   useEffect(() => {
     document.getElementById("settings-page-body")?.scrollTo({ top: 0 });
   }, [needle]);
 
-  const route = useRoute();
-  const focusId = route.kind === "page" ? route.params.get("focus") : null;
   useEffect(() => {
     if (!loaded || !focusId) {
       return;
@@ -70,7 +99,7 @@ export function SettingsPage() {
       if (!target) {
         return;
       }
-      target.scrollIntoView({ block: "center", behavior: "smooth" });
+      target.scrollIntoView({ block: focusId === "settings-deskdrive" ? "start" : "center", behavior: "smooth" });
       target.dataset.settingFocus = "true";
       timer = window.setTimeout(() => delete target.dataset.settingFocus, 2200);
     });
@@ -82,7 +111,7 @@ export function SettingsPage() {
 
   if (!settings) {
     return (
-      <PageShell id="settings-page" page="settings" title="Settings" nav={navigation} lockHorizontalScroll>
+      <PageShell id="settings-page" page="settings" title={title} nav={navigation} lockHorizontalScroll>
         <div id="settings-page-loading" role="status" aria-label="Loading settings" className="mx-auto flex max-w-3xl flex-col gap-6">
           {[0, 1, 2].map((index) => (
             <div id={`settings-page-loading-${index}`} key={index} className="rounded-lg border border-zinc-800 bg-zinc-900/60 p-5">
@@ -100,11 +129,12 @@ export function SettingsPage() {
     void saveSettings({ ...settings, ...patch }).catch((reason: unknown) => setError(String(reason)));
   };
 
+  const sectionProps = { settings, query, onUpdate: update, onError, onMatch };
   return (
     <PageShell
       id="settings-page"
       page="settings"
-      title="Settings"
+      title={title}
       nav={navigation}
       lockHorizontalScroll
       actions={
@@ -129,30 +159,33 @@ export function SettingsPage() {
             </div>
           ) : null}
           {none ? (
-            <EmptyState id="settings-page-empty" icon={SearchX} title="No settings match that search" hint="Try a shorter word, such as zoom, tabs or privacy." />
+            <EmptyState id="settings-page-empty" icon={SearchX} title="No settings match that search" hint={agentSetup ? "Try provider, model or automation." : "Try a shorter word, such as zoom, tabs or privacy."} />
 
           ) : null}
-          <UpdateSection settings={settings} query={query} onUpdate={update} onError={onError} onMatch={onMatch} />
-          <ProfilesSection settings={settings} query={query} onUpdate={update} onError={onError} onMatch={onMatch} revision={profileRevision} />
-
-          <AppearanceSection settings={settings} query={query} onUpdate={update} onError={onError} onMatch={onMatch} />
-          <BookmarksSection settings={settings} query={query} onUpdate={update} onError={onError} onMatch={onMatch} />
-          <DownloadsSection settings={settings} query={query} onUpdate={update} onError={onError} onMatch={onMatch} />
-          <FileHandlersSection settings={settings} query={query} onUpdate={update} onError={onError} onMatch={onMatch} />
-          <PrivacySection settings={settings} query={query} onUpdate={update} onError={onError} onMatch={onMatch} />
-          <SearchSection settings={settings} query={query} onUpdate={update} onError={onError} onMatch={onMatch} />
-          <StartupSection settings={settings} query={query} onUpdate={update} onError={onError} onMatch={onMatch} />
-          <SyncSection
-            settings={settings}
-            query={query}
-            onUpdate={update}
-            onError={onError}
-            onMatch={onMatch}
-            onProfilesChanged={onProfilesChanged}
-          />
-          <SystemSection settings={settings} query={query} onUpdate={update} onError={onError} onMatch={onMatch} />
-          <TabsSection settings={settings} query={query} onUpdate={update} onError={onError} onMatch={onMatch} />
-          <ToolsSection settings={settings} query={query} onUpdate={update} onError={onError} onMatch={onMatch} />
+          {agentSetup ? (
+            <>
+              <AiSection {...sectionProps} />
+              <AutomationSection {...sectionProps} />
+              <McpSection {...sectionProps} />
+            </>
+          ) : (
+            <>
+              <UpdateSection {...sectionProps} />
+              <ProfilesSection {...sectionProps} revision={profileRevision} />
+              <AppearanceSection {...sectionProps} />
+              <BookmarksSection {...sectionProps} />
+              <DownloadsSection {...sectionProps} />
+              <FileHandlersSection {...sectionProps} />
+              <PrivacySection {...sectionProps} />
+              <AdBlockSection {...sectionProps} />
+              <SearchSection {...sectionProps} />
+              <StartupSection {...sectionProps} />
+              <SyncSection {...sectionProps} onProfilesChanged={onProfilesChanged} />
+              <SystemSection {...sectionProps} />
+              <TabsSection {...sectionProps} />
+              <ToolsSection {...sectionProps} />
+            </>
+          )}
   
         </div>
         </SettingsValuesProvider>

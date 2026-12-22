@@ -9,6 +9,7 @@ const INTERNAL_ICONS: Record<string, typeof Globe> = {
   "ce://history": History,
   "ce://extensions": Puzzle,
   "ce://settings": Settings,
+  "ce://agent-ai-settings": Settings,
   "ce://styles": Paintbrush,
   "ce://newtab": Sparkles,
   "ce://capture-editor": ImageDown,

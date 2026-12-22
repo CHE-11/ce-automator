@@ -159,6 +159,11 @@ pub fn guard(
     dispatch: impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static,
 ) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
     move |invoke| {
+        if invoke.message.webview().label() == "deskdrive-hud"
+            && !matches!(invoke.message.command(), "desk_drive" | "profile_mode" | "plugin:event|listen" | "plugin:event|unlisten") {
+            invoke.resolver.reject("Unavailable in DeskDrive");
+            return true;
+        }
         if (active() && invoke.message.command().starts_with("steps_"))
             || (minimal() && !allows_command(invoke.message.command())) {
             invoke.resolver.reject("Unavailable in Guest");

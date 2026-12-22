@@ -6,9 +6,26 @@ ce-automator is a Windows desktop browser for building, recording and running br
 
 - Open **Automations** to manage saved flows. **Record Flow** records actions in a tab for replay. **Extract data** turns page tables and lists into exportable datasets.
 - Configure your AI provider in Settings before running Agent tasks.
+- Use the DeskDrive monitor icon below Browser to [start DeskDrive](#deskdrive-on-windows) for voice and text control across Windows applications.
 - To connect an external client, enable automation and the local MCP server in Settings. See [MCP setup and tools](mcp/MCP.md#settings-mcp-server-browser-automation).
 - Open `ce://extensions` to enable built-in tools and choose their toolbar positions. Third-party extensions are disabled.
 - Each window shows its own tabs. Use tab groups and pinned tabs to organize them.
+
+## DeskDrive on Windows
+
+DeskDrive runs inside CE Automator. The browser Agent has separate settings and tasks. Finish any active Agent desktop session before starting DeskDrive.
+
+1. Open **Settings → Automation → Saved secrets**. Save a provider key under a name you recognize. Open **Settings → DeskDrive → Open DeskDrive settings** or visit `ce://desk-drive`. Under **Credentials**, select that name for the corresponding profile. Only the name belongs in settings. Never put credentials in routing text or endpoint URLs.
+2. For Gemini Live, select a credential for **live**, set the live model to one available to your account, and keep the **brain** and **speech** routes at `live` and `passthrough`. For separate recognition, use `fast` with its own credential and `whisper` with a running OpenAI-compatible transcription endpoint. Select **Text only** to disable recording and playback.
+3. Choose a microphone. **Test microphone** samples three seconds locally. **Play test tone** uses the default output. Select **Model audio**, a speech service or **Silent**. OpenAI speech requires a credential for **synthesis**.
+4. Choose **Apply**, then **Check connections**. This validates selected profiles and checks TCP connectivity. Provider authentication and model availability are tested when you use the model. Restart the session to apply changes.
+5. Click the DeskDrive monitor icon to open the settings tab and start the floating HUD. Clicking again focuses the tab and leaves the session running. Expand the floating bar to type commands or select another microphone. Review protected actions and choose **Confirm action** or **Reject**. Pause interrupts the current action. Use **Stop** on the HUD, press Escape twice or use Ctrl+Shift+S to end the session.
+
+The selected models can receive screen captures, instructions, microphone audio and replies. Close sensitive windows before starting. Physical takeover can pause automation. Muting silences input while keeping the device open. Stop ends the session.
+
+For local operation, use a running local model service such as Ollama, set the brain profile adapter to `ollama`, and supply its model name and endpoint. Optional local workers run separately. The preset endpoints are port 8080 for Whisper, 8765 for Dexter, 8000 for VLX and 8880 for local synthesis. Use `direct` for pointer control and `os` for verification without extra workers. The browser does not download weights or import standalone DeskDrive settings.
+
+The [embedded DeskDrive source](src-tauri/crates/deskdrive) includes its licenses, [attribution](src-tauri/crates/deskdrive/NOTICE) and third-party notices.
 
 
 ## Running

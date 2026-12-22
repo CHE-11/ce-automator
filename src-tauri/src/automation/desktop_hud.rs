@@ -306,7 +306,7 @@ unsafe extern "system" fn desktop_stop_proc(code: i32, wparam: WPARAM, lparam: L
                 || RIGHT_WIN.load(Ordering::Relaxed)
                 || held(VK_LWIN)
                 || held(VK_RWIN);
-            if DESKTOP_ARMED.load(Ordering::Relaxed)
+            if (DESKTOP_ARMED.load(Ordering::Relaxed) || crate::desk_drive::active())
                 && is_stop_chord(
                     info.vkCode,
                     win,
@@ -345,6 +345,7 @@ fn held(key: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY) -> bool {
 }
 
 fn request_stop() {
+    crate::desk_drive::interrupt();
     if STOPPING.swap(true, Ordering::AcqRel) {
         return;
     }

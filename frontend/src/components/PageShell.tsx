@@ -1,5 +1,7 @@
 import { Fragment, useEffect, type ReactNode } from "react";
-import { Bookmark, Bot, Download, History, Keyboard, Paintbrush, Puzzle, Settings } from "lucide-react";
+import { Bookmark, Bot, Download, History, Keyboard, Monitor, Paintbrush, PanelLeftClose, PanelLeftOpen, Puzzle, Settings } from "lucide-react";
+import { IconButton } from "./IconButton";
+import { usePageNavCollapsed } from "../lib/usePageNavCollapsed";
 import { chromeVarStyle, menuIconClass, menuRowClass } from "../lib/chrome-metrics";
 import { cn } from "../lib/cn";
 import { focusRing } from "../lib/focus-ring";
@@ -17,7 +19,13 @@ export const PAGE_NAV = [
   { page: "settings", label: "Settings", icon: Settings },
 ] as const;
 
-export type BrowserPage = (typeof PAGE_NAV)[number]["page"];
+export type BrowserPage = (typeof PAGE_NAV)[number]["page"] | "desk-drive";
+
+const SETTINGS_NAV = [
+  { page: "agent-ai-settings", label: "AI/Agent", icon: Bot },
+  { page: "desk-drive", label: "DeskDrive", icon: Monitor },
+  ...PAGE_NAV.filter(({ page }) => page !== "agent"),
+] as const;
 
 export function pageNavClassName(lockHorizontalScroll = false) {
   return cn(
@@ -33,11 +41,11 @@ export function pageNavButtonClass(active: boolean) {
   return cn(pageNavItemClass, menuRowClass, focusRing, active && "bg-sky-950 text-sky-300 hover:bg-sky-950");
 }
 
-/** Settings sections. Text is 90% of the page links. Top and bottom padding is half of the menu padding, then 80%. */
+/** Settings sections scale with the saved menu style. */
 export function pageNavOutlineClass(active: boolean) {
   return cn(
     pageNavItemClass,
-    "h-auto px-[calc(var(--menu-padding)*0.8)] py-[calc(var(--menu-padding)*0.4)] text-[length:calc(var(--menu-text)*0.9)] leading-tight",
+    "h-auto px-[calc(var(--menu-padding)*0.6)] py-[calc(var(--menu-padding)*0.25)] text-[length:calc(var(--menu-text)*0.85)] leading-tight",
     focusRing,
     active && "bg-sky-950 text-sky-300 hover:bg-sky-950",
   );
@@ -46,50 +54,70 @@ export function pageNavOutlineClass(active: boolean) {
 export function PageNav({
   id,
   page,
+  activePage = page,
   label = "Pages",
   lockHorizontalScroll = false,
   children,
 }: {
   id: string;
   page: BrowserPage;
+  activePage?: BrowserPage | "agent-ai-settings";
   label?: string;
   lockHorizontalScroll?: boolean;
   children?: ReactNode;
 }) {
   const settings = useSettings();
+  const compact = ["settings", "bookmarks", "downloads", "history", "extensions", "desk-drive"].includes(page);
+  const [savedCollapsed, toggle] = usePageNavCollapsed();
+  const collapsed = compact && savedCollapsed;
+  const ToggleIcon = collapsed ? PanelLeftOpen : PanelLeftClose;
   return (
-    <nav id={`${id}-nav`} aria-label={label} style={chromeVarStyle(settings)} className={pageNavClassName(lockHorizontalScroll)}>
-      <PageNavLinks id={id} page={page}>
-        {children}
-      </PageNavLinks>
-    </nav>
-  );
-}
-
-export function PageNavLinks({ id, page, children }: { id: string; page: BrowserPage; children?: ReactNode }) {
-  return (
-    <>
-      <div id={`${id}-nav-brand`} className="px-[var(--menu-padding)] pb-3 pt-1 text-[length:var(--menu-text)] font-semibold text-zinc-400">
-        ce-automator
+    <nav
+      id={`${id}-nav`}
+      aria-label={label}
+      style={chromeVarStyle(settings)}
+      className={cn(pageNavClassName(lockHorizontalScroll), compact && "gap-0.5 overflow-x-hidden p-2", collapsed && "w-12 px-1.5")}
+    >
+      <div id={`${id}-nav-header`} className={cn("flex shrink-0 items-center", compact && "mb-1", collapsed && "justify-center")}>
+        {!collapsed && (
+          <div id={`${id}-nav-brand`} className={cn("min-w-0 flex-1 truncate px-[var(--menu-padding)] text-[length:var(--menu-text)] font-semibold text-zinc-400", !compact && "pb-3 pt-1")}>
+            ce-automator
+          </div>
+        )}
+        {compact && (
+          <IconButton
+            id={`${id}-nav-toggle`}
+            label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            aria-expanded={!collapsed}
+            onClick={toggle}
+          >
+            <ToggleIcon id={`${id}-nav-toggle-icon`} aria-hidden />
+          </IconButton>
+        )}
       </div>
-      {PAGE_NAV.map((item) => (
+      {(compact ? SETTINGS_NAV : PAGE_NAV).map((item) => (
         <Fragment key={item.page}>
           <button
             id={`${id}-nav-${item.page}`}
             type="button"
-            aria-current={item.page === page ? "page" : undefined}
-            className={pageNavButtonClass(item.page === page)}
+            title={collapsed ? item.label : undefined}
+            aria-current={item.page === activePage ? "page" : undefined}
+            className={cn(
+              pageNavButtonClass(item.page === activePage),
+              compact && "h-[calc(var(--menu-height)*0.8)] shrink-0 gap-2 px-[calc(var(--menu-padding)*0.7)] text-[length:calc(var(--menu-text)*0.9)]",
+              collapsed && "justify-center px-0",
+            )}
             onClick={() => goToPage(item.page)}
           >
             <item.icon id={`${id}-nav-${item.page}-icon`} className={menuIconClass} aria-hidden />
-            <span id={`${id}-nav-${item.page}-label`} className="min-w-0 flex-1 truncate">
+            <span id={`${id}-nav-${item.page}-label`} className={collapsed ? "sr-only" : "min-w-0 flex-1 truncate"}>
               {item.label}
             </span>
           </button>
-          {item.page === page ? children : null}
+          {!collapsed && item.page === activePage ? children : null}
         </Fragment>
       ))}
-    </>
+    </nav>
   );
 }
 

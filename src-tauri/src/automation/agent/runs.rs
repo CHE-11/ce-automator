@@ -3133,6 +3133,7 @@ pub(super) fn approve_desktop(app: &AppHandle, id: u32) -> Result<(), String> {
         "Let the agent use the mouse and keyboard outside the browser for this task?".into()
     });
     gate(app, id, policy::Verdict::ask(Risk::Desktop, ask))?;
+    let _ownership = crate::desk_drive::claim_agent()?;
     with_run(id, |state| state.desktop_ok = true);
     crate::automation::desktop_hud::sync(app);
     Ok(())

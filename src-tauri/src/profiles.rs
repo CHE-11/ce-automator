@@ -1208,6 +1208,7 @@ pub fn delete(app: &AppHandle, id: &str) -> Result<Vec<ProfileInfo>, String> {
     };
     let profile = file.profiles[index].clone();
     // The profile stays in the list until its own files are gone, so a locked folder can be retried.
+    crate::desk_drive::credentials::delete_profile(id)?;
     purge_profile_storage(
         &paths::data_root(app),
         &paths::profile_data_dir(app, id),

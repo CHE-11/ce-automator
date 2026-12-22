@@ -12,6 +12,7 @@ mod capture;
 mod debug;
 mod devtools;
 mod downloads;
+mod desk_drive;
 mod engine;
 mod external_apps;
 mod favicons;
@@ -1604,6 +1605,9 @@ fn ensure_builtin_toolbar(
 
 #[tauri::command]
 fn save_settings(app: AppHandle, settings: BrowserSettings) -> Result<BrowserSettings, String> {
+    if settings.desk_drive != settings::get(&app).desk_drive {
+        settings.desk_drive.validate_storage()?;
+    }
     let saved = settings::save(&app, settings)?;
     if let Err(error) = system::register_browser(&app) {
         eprintln!("file handlers: {error}");
@@ -1841,6 +1845,7 @@ async fn copy_profile(
 
 #[tauri::command]
 fn open_profile(id: String) -> Result<(), String> {
+    desk_drive::interrupt();
     profiles::open(&id)
 }
 
@@ -3114,6 +3119,10 @@ pub fn run() {
             }
         })
         .invoke_handler(guest::guard(tauri::generate_handler![
+            desk_drive::desk_drive,
+            desk_drive::credentials::desk_drive_credentials,
+            desk_drive::credentials::save_desk_drive_key,
+            desk_drive::credentials::remove_desk_drive_key,
             steps::commands::steps_state,
             steps::commands::steps_save,
             steps::commands::steps_start,
@@ -3518,7 +3527,10 @@ pub fn run() {
         .build(context)
         .expect("error while running tauri application")
         .run(|_app, event| match event {
-            tauri::RunEvent::ExitRequested { .. } => force_quit::arm_exit_deadline(),
+            tauri::RunEvent::ExitRequested { .. } => {
+                desk_drive::interrupt();
+                force_quit::arm_exit_deadline()
+            },
             tauri::RunEvent::Exit => {
                 steps::abandon();
                 force_quit::arm_exit_deadline();

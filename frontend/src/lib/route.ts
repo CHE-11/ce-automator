@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { startTransition, useEffect, useState } from "react";
 
 export type Route =
   | { kind: "browser" }
@@ -22,7 +22,15 @@ export function parseRoute(hash: string): Route {
 export function useRoute() {
   const [route, setRoute] = useState(() => parseRoute(window.location.hash));
   useEffect(() => {
-    const onHash = () => setRoute(parseRoute(window.location.hash));
+    const onHash = () => {
+      const next = parseRoute(window.location.hash);
+      // Keep the current page visible while the next lazy page loads.
+      if (next.kind === "page") {
+        startTransition(() => setRoute(next));
+      } else {
+        setRoute(next);
+      }
+    };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);

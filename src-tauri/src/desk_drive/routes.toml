@@ -1,0 +1,54 @@
+[routing]
+brain = "live"
+speech = "passthrough"
+motor = "direct"
+verify = "os"
+
+[profiles.live]
+adapter = "gemini-live"
+model = "gemini-4-live"
+
+[profiles.fast]
+adapter = "deepseek-chat"
+model = "deepseek-chat"
+thinking = false
+
+[profiles.reason]
+adapter = "deepseek-chat"
+model = "deepseek-reasoner"
+
+[profiles.whisper]
+adapter = "openai-transcribe"
+model = "whisper-1"
+endpoint = "http://127.0.0.1:8080/v1"
+
+[profiles.dexter]
+adapter = "vla-msgpack"
+model = "SteelmanLabs/Dexter-1-0.8B"
+endpoint = "ws://127.0.0.1:8765/ws"
+
+[profiles.vlx]
+adapter = "systemone"
+model = "omlab/VLX-Decide-1.0-2B"
+endpoint = "http://127.0.0.1:8000/v1/systemone"
+
+[profiles.router]
+adapter = "aggregate"
+endpoint = "http://127.0.0.1:8001/v1"
+
+[performance]
+interrupt = true
+sensitivity = 600
+onset_ms = 60
+endpoint_ms = 0
+adaptive = true
+commands = true
+pace_ms = 0
+glide_ms = 0
+automation = true
+cache_ms = 500
+reuse = true
+validate_clicks = true
+region = 0
+resolution = 0
+sequence = 4

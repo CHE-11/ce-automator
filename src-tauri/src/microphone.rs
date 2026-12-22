@@ -265,6 +265,63 @@ fn run_watch(app: AppHandle, device_id: String, stop: Arc<AtomicBool>) {
     }
 }
 
+// Keep WASAPI clients on one COM thread. A short lease releases every input
+// even if the settings webview disappears without sending a final request.
+pub async fn input_levels() -> Result<HashMap<String, f32>, String> {
+    use std::sync::mpsc::{SyncSender, sync_channel};
+    use tokio::sync::oneshot;
+    type Reply = oneshot::Sender<Result<HashMap<String, f32>, String>>;
+    static WORKER: Mutex<Option<SyncSender<Reply>>> = Mutex::new(None);
+
+    let (reply, response) = oneshot::channel();
+    {
+        let mut worker = WORKER.lock().unwrap();
+        let pending = match worker.as_ref() {
+            Some(sender) => match sender.try_send(reply) {
+                Ok(()) => None,
+                Err(std::sync::mpsc::TrySendError::Disconnected(reply)) => Some(reply),
+                Err(_) => return Err("Microphone meters busy".into()),
+            },
+            None => Some(reply),
+        };
+        if let Some(first) = pending {
+            let (sender, requests) = sync_channel::<Reply>(4);
+            *worker = Some(sender);
+            thread::spawn(move || {
+                let devices = match list() {
+                    Ok(devices) => devices,
+                    Err(error) => {
+                        let _ = first.send(Err(error));
+                        return;
+                    }
+                };
+                let inputs: Vec<_> = devices.into_iter().filter_map(|device| {
+                    let input = open_capture(&device.id).ok()?;
+                    (input.id == device.id).then_some((input, device.is_default))
+                }).collect();
+                let mut reply = first;
+                loop {
+                    let mut levels = HashMap::new();
+                    for (input, default) in &inputs {
+                        if let Some(peak) = input.sample() {
+                            levels.insert(input.id.clone(), peak);
+                            if *default {
+                                levels.insert(String::new(), peak);
+                            }
+                        }
+                    }
+                    let _ = reply.send(Ok(levels));
+                    match requests.recv_timeout(Duration::from_millis(500)) {
+                        Ok(next) => reply = next,
+                        Err(_) => break,
+                    }
+                }
+            });
+        }
+    }
+    response.await.map_err(|_| "Microphone meters stopped".to_owned())?
+}
+
 struct Capture {
     client: IAudioClient,
     capture: IAudioCaptureClient,

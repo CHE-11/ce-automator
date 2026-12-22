@@ -130,7 +130,7 @@ export function BuiltInExtensionsTable({
   onPlacement: (id: string, placement: ToolbarPlacement) => void;
   onEnabled: (id: string, enabled: boolean) => void;
 }) {
-  const [sort, setSort] = useState<Sort | null>(null);
+  const [sort, setSort] = useState<Sort | null>({ column: "name", direction: "asc" });
   const list = sortedRows(rows(settings), sort);
 
   return (
@@ -149,9 +149,6 @@ export function BuiltInExtensionsTable({
             <tr id="extensions-table-head-row" className="border-b border-zinc-800 text-xs text-zinc-500">
               <SortHeader id="extensions-table-name" label="Extension" column="name" sort={sort} onSort={(column) => setSort((current) => nextSort(current, column))} />
               <SortHeader id="extensions-table-source" label="Source" column="source" sort={sort} onSort={(column) => setSort((current) => nextSort(current, column))} className="w-44" />
-              <th id="extensions-table-placement" className="w-28 px-3 py-2 font-medium">
-                Placement
-              </th>
               <SortHeader id="extensions-table-enabled" label="Enabled" column="enabled" sort={sort} onSort={(column) => setSort((current) => nextSort(current, column))} className="w-28" />
             </tr>
           </thead>

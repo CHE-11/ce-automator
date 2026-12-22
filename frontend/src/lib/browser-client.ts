@@ -1,6 +1,33 @@
 import { LogicalSize } from "@tauri-apps/api/dpi";
 import { emit, emitTo, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import type { DeskDriveKeyInput, DeskDriveKeyStatus } from "@type/browser";
+import type { DeskDriveAction, DeskDriveMicResult, DeskDriveMicUpdate, DeskDriveSession } from "@type/browser";
+
+export function deskDriveCredentials(routes: string) {
+  return invoke<DeskDriveKeyStatus>("desk_drive_credentials", { routes });
+}
+
+export function saveDeskDriveKey(input: DeskDriveKeyInput) {
+  return invoke<void>("save_desk_drive_key", input);
+}
+
+export function removeDeskDriveKey(slot: string) {
+  return invoke<void>("remove_desk_drive_key", { slot });
+}
+
+export function deskDrive<A extends DeskDriveAction>(action: A, id?: number, value?: string) {
+  return invoke<A extends "inputLevels" ? Record<string, number> | null : A extends "devices" ? [string,string][] : A extends "meter" ? DeskDriveMicResult : A extends "test" ? string : A extends "status" | "start" ? DeskDriveSession : void>("desk_drive", {action, id, value});
+}
+export function onDeskDriveMicTest(handler: (update: DeskDriveMicUpdate) => void) {
+  return getCurrentWebview().listen<DeskDriveMicUpdate>("deskdrive-mic-test", event => handler(event.payload));
+}
+export function onDeskDriveChange(refresh: () => void) {
+  return getCurrentWebview().listen("deskdrive-change", refresh);
+}
+export function onDeskDriveFailure(report: (error: string) => void) {
+  return getCurrentWebview().listen<string>("deskdrive-failed", event => report(event.payload));
+}
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type {

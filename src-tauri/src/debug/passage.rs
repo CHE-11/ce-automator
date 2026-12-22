@@ -839,6 +839,9 @@ fn preview(value: &Value) -> (String, u64) {
 
 fn invoke(app: &AppHandle, args: &Value) -> Result<Value, String> {
     let command = arg_str(args, "command");
+    if super::sensitive_command(&command) {
+        return Err("Sensitive commands are unavailable through Passage.".into());
+    }
     if command.trim().is_empty() {
         return Err("Give a command name.".into());
     }

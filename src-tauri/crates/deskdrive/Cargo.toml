@@ -1,0 +1,115 @@
+[package]
+autotests = false
+name = "deskdrive"
+version = "0.3.2"
+edition = "2024"
+rust-version = "1.89"
+description = "Native Rust real-time voice and vision desktop control agent"
+repository = "https://github.com/lymvista/DeskDive"
+homepage = "https://lymvista.github.io/DeskDive/"
+license = "MIT OR Apache-2.0"
+
+[features]
+suite = ["dep:csv"]
+default = []
+wayland = [
+    "dep:libc",
+    "dep:wayland-client",
+    "dep:wayland-protocols",
+    "dep:zbus",
+]
+
+[dependencies]
+csv = { version = "1", optional = true }
+base64 = "0.22"
+cosmic-text = "0.19"
+futures = "0.3"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
+rmp-serde = "1"
+serde = { version = "1", features = ["derive"] }
+serde_bytes = "0.11"
+serde_json = "1"
+thiserror = "2"
+tiny-skia = "0.12"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "process", "io-std", "io-util", "net", "signal", "fs"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
+url = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = { version = "0.2", optional = true }
+wayland-client = { version = "0.31", optional = true }
+wayland-protocols = { version = "0.32", optional = true, features = ["client", "unstable", "staging"] }
+x11rb = { version = "0.13.2", default-features = false, features = ["randr", "render", "shape", "xfixes", "xinput", "xtest", "xkb", "composite", "shm", "image"] }
+zbus = { version = "6.6", optional = true, default-features = false, features = ["tokio"] }
+
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
+cpal = "0.18.2"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_Security_Credentials", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+zeroize = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-graphics = "0.25"
+foreign-types = "0.5"
+
+[dev-dependencies]
+
+[[test]]
+name = "control_suite"
+path = "tests/control_suite.rs"
+
+[[test]]
+name = "hud_overlay_suite"
+path = "tests/hud_overlay_suite.rs"
+
+[[test]]
+name = "routing_suite"
+path = "tests/routing_suite.rs"
+
+[[test]]
+name = "issue12_speech_vad_suite"
+path = "tests/issue12_speech_vad_suite.rs"
+
+[[test]]
+name = "models_brain_suite"
+path = "tests/models_brain_suite.rs"
+
+[[test]]
+name = "models_motor_suite"
+path = "tests/models_motor_suite.rs"
+
+[[test]]
+name = "verify_suite"
+path = "tests/verify_suite.rs"
+required-features = ["suite"]
+
+[dev-dependencies.tempfile]
+version = "3"
+
+[dev-dependencies.tokio]
+version = "1"
+features = ["rt", "macros", "net", "time", "test-util"]
+
+[build-dependencies]
+cc = "1.14"
+
+# Keep source locations in DeskDrive backtraces without full variable information.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# Interactive debug sessions resize and JPEG-encode every changed observation.
+[profile.dev.package.image]
+opt-level = 3
+debug = false
