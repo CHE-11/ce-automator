@@ -208,7 +208,7 @@ impl Dialogue {
                         | BrainEvent::Update { .. }
                         | BrainEvent::TextDelta(_) => busy || !self.deferred.is_empty(),
                         BrainEvent::Audio(_) => reviewing || has_deferred_audio,
-                        BrainEvent::LiveTranscript(_) => reviewing,
+                        BrainEvent::LiveTranscript { .. } => reviewing,
                         BrainEvent::Finished | BrainEvent::Interrupted => false,
                     };
                     if defer {
@@ -654,18 +654,21 @@ impl Owner {
         };
         match event {
             BrainEvent::Sequence(_) => unreachable!(),
-            BrainEvent::LiveTranscript(text) => {
+            BrainEvent::LiveTranscript { text, finished } => {
                 if self.status.state != Running || self.speech.is_none() {
                     return;
                 }
-                if crate::performance::current().is_some_and(|p| p.commands)
+                // A partial phrase such as "stop" may still become dictation.
+                if finished && crate::performance::current().is_some_and(|p| p.commands)
                     && let Some(command) = instant::voice(&text)
                 {
                     self.voice_command(command).await;
                 } else if !text.trim().is_empty() {
-                    self.resume_prompt = None;
                     self.overlay.live_transcript(&text);
-                    self.hud_command = Some(Arc::from(text));
+                    if finished {
+                        self.resume_prompt = None;
+                        self.hud_command = Some(Arc::from(text));
+                    }
                 }
             }
             BrainEvent::Update {

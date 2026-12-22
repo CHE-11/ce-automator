@@ -103,7 +103,7 @@ pub enum BrainEvent {
     Audio(Pcm),
     Update { envelope: Envelope, update: Update },
     Sequence(Vec<(Envelope, Update)>),
-    LiveTranscript(String),
+    LiveTranscript { text: String, finished: bool },
     Interrupted,
     Finished,
 }

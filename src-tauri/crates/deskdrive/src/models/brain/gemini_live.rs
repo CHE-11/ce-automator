@@ -536,6 +536,28 @@ impl Session {
         Ok(())
     }
 
+    fn input_transcript(&mut self, input: &Value) -> Result<Option<BrainEvent>, ModelError> {
+        let part = input["text"].as_str().unwrap_or_default();
+        let finished = input["finished"] == true;
+        if part.is_empty() && (!finished || self.transcript.is_empty()) {
+            return Ok(None);
+        }
+        if self.transcript.len() + part.len() > 16_384 {
+            return Err(ModelError::Protocol("Voice transcript too long".into()));
+        }
+        self.heard_user |= !part.trim().is_empty();
+        self.transcript.push_str(part);
+        // The turn can end without a final marker. Keep the HUD's user bubble
+        // current even when the provider only sends fragments.
+        let text = if finished {
+            crate::performance::transcript();
+            std::mem::take(&mut self.transcript)
+        } else {
+            self.transcript.clone()
+        };
+        Ok(Some(BrainEvent::LiveTranscript { text, finished }))
+    }
+
     async fn handle_incoming(
         &mut self,
         ctx: &Ctx,
@@ -549,25 +571,14 @@ impl Session {
         if let Some(update) = value.get("sessionResumptionUpdate") {
             self.checkpoint_update(update);
         }
+        let content = &value["serverContent"];
         if let Destination::Brain(events) = destination
             && crate::performance::current().is_some()
+            && content["interrupted"] != true
             && self.echo.allows_activity()
+            && let Some(event) = self.input_transcript(&content["inputTranscription"])?
         {
-            let input = &value["serverContent"]["inputTranscription"];
-            if let Some(part) = input["text"].as_str() {
-                self.heard_user |= !part.trim().is_empty();
-                if self.transcript.len() + part.len() > 16_384 {
-                    return Err(ModelError::Protocol("Voice transcript too long".into()));
-                }
-                self.transcript.push_str(part);
-            }
-            // Partial recognition can be a prefix of dictation. Only the
-            // explicit end of an input transcript may become a local command.
-            if input["finished"] == true && !self.transcript.is_empty() {
-                crate::performance::transcript();
-                let text = std::mem::take(&mut self.transcript);
-                events.emit(BrainEvent::LiveTranscript(text)).await?;
-            }
+            events.emit(event).await?;
         }
         if let (Destination::Brain(events), Some(call)) = (destination, value.get("toolCall")) {
             if self.resumed && (!self.heard_user || self.scene.observation_id.is_none()) {
@@ -729,7 +740,14 @@ impl Session {
                     self.pending.clear();
                     self.deferred_tools.clear();
                     invalidated = true;
+                    // Start the replacement HUD turn before publishing its first words.
+                    self.transcript.clear();
                     events.emit(BrainEvent::Interrupted).await?;
+                    if crate::performance::current().is_some()
+                        && let Some(event) = self.input_transcript(&content["inputTranscription"])?
+                    {
+                        events.emit(event).await?;
+                    }
                 }
             }
             if let Destination::Speech(events) = destination {
@@ -787,6 +805,23 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_input_transcript_updates_one_bubble_before_final_marker() {
+        let mut session = Session::default();
+        for (input, expected, finished) in [
+            (json!({"text":"stop"}), "stop", false),
+            (json!({"text":" sign"}), "stop sign", false),
+            (json!({"finished":true}), "stop sign", true),
+            (json!({"text":"next"}), "next", false),
+        ] {
+            assert_eq!(
+                session.input_transcript(&input).unwrap(),
+                Some(BrainEvent::LiveTranscript { text: expected.into(), finished })
+            );
+        }
+        assert_eq!(session.input_transcript(&Value::Null).unwrap(), None);
+    }
 
     #[test]
     fn replacement_checkpoint_is_isolated_from_late_updates() {

@@ -783,6 +783,7 @@ export interface DeskDriveDebugFeed {
     text: string;
     model: string;
     elapsed: number | null;
+    hasImage: boolean;
   }[];
 }
 

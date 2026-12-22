@@ -134,6 +134,12 @@ async fn checkpoint_reconnect_requires_a_new_utterance_and_view() {
                 })
                 .unwrap();
             }
+            if fresh {
+                assert_eq!(
+                    second.next().await.unwrap().unwrap(),
+                    BrainEvent::LiveTranscript { text: "inspect".into(), finished: false }
+                );
+            }
             let event = second.next().await.unwrap();
             if fresh {
                 let BrainEvent::Update { envelope, .. } = event.unwrap() else {

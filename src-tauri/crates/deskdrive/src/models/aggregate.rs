@@ -88,8 +88,12 @@ impl Gateway {
             };
             if !client.transport.websocket() {
                 while let Some(input) = inputs.try_next().await? {
+                    let body = request(input);
+                    if body["input"].get("observation").is_some() || body["input"].get("before").is_some() {
+                        crate::debug::request("Vision", &body);
+                    }
                     let mut records =
-                        Records::send(client.transport.post(path).json(&request(input))).await?;
+                        Records::send(client.transport.post(path).json(&body)).await?;
                     while let Some(value) = records.next().await? {
                         if deliver(value).await? {
                             return Ok(());

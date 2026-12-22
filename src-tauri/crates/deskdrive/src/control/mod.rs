@@ -194,6 +194,14 @@ pub struct ControlConfig {
     pub capture: CaptureRequest,
 }
 
+impl ControlConfig {
+    pub fn without_motion_pause(mut self) -> Self {
+        // The deadband must be finite. No physical pointer delta can exceed this.
+        self.deadband_px = f64::MAX;
+        self
+    }
+}
+
 impl Default for ControlConfig {
     fn default() -> Self {
         Self {

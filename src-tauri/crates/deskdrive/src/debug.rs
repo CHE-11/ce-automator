@@ -55,6 +55,7 @@ struct History {
     rows: VecDeque<Entry>,
     bytes: usize,
     limit: usize,
+    sent_images_only: bool,
     turns: u64,
     observation: u64,
     bounds: Option<Rect>,
@@ -76,6 +77,7 @@ impl Default for History {
             rows: Default::default(),
             bytes: 0,
             limit: 128 << 20,
+            sent_images_only: false,
             turns: 50,
             observation: 0,
             bounds: None,
@@ -258,7 +260,17 @@ fn lock() -> std::sync::MutexGuard<'static, History> {
         .unwrap_or_else(|e| e.into_inner())
 }
 pub fn configure(enabled: bool, turns: u64, mb: usize) {
+    configure_media(enabled, turns, mb, false);
+}
+
+pub fn configure_sent_images(enabled: bool) {
+    // Keep the same budget when stopped so the last requests remain inspectable.
+    configure_media(enabled, 10, 32, true);
+}
+
+fn configure_media(enabled: bool, turns: u64, mb: usize, sent_images_only: bool) {
     let mut h = lock();
+    h.sent_images_only = sent_images_only;
     h.turns = turns.clamp(1, 200);
     // A zero media budget keeps only text and frame descriptions.
     h.limit = mb.min(512) << 20;
@@ -281,6 +293,15 @@ pub fn clear() {
 }
 pub fn snapshot() -> Vec<Entry> {
     lock().rows.iter().cloned().collect()
+}
+
+pub fn sent_image(id: u64) -> Option<Arc<str>> {
+    let h = lock();
+    let row = h.rows.iter().rev().take(100).find(|row| row.id == id)?;
+    match &row.media {
+        Some(Media::Encoded(data)) => Some(data.clone()),
+        _ => None,
+    }
 }
 
 // Streaming deltas can modify earlier rows without changing the last entry ID.
@@ -356,7 +377,7 @@ pub fn delta(kind: &'static str, text: &str) {
 }
 pub fn audio(kind: &'static str, pcm: &[i16], rate: u32) {
     record(|h| {
-        if h.limit == 0 {
+        if h.limit == 0 || h.sent_images_only {
             return;
         }
         if let Some(row) = h
@@ -398,7 +419,7 @@ pub fn capture(o: &Observation, d: Duration) {
                 o.bounds,
                 o.monitors
             ),
-            Some(Media::Frame(o.frame.clone())),
+            (!h.sent_images_only).then(|| Media::Frame(o.frame.clone())),
             Some(d),
         )
     })
@@ -732,6 +753,16 @@ mod tests {
         assert!(updated[0].text.contains("one") && updated[0].text.contains("two"));
         clear();
         assert!(recent_since(Some(next)).unwrap().2.is_empty());
+        configure_sent_images(true);
+        audio("Voice", &[123], 16000);
+        request("WebSocket", &serde_json::json!({"realtimeInput":{"video":{"data":"/9j/abc"}}}));
+        let rows = recent_since(None).unwrap().2;
+        assert!(!rows.iter().any(|row| row.kind == "Voice"));
+        let id = rows.iter().find(|row| row.kind == "Sent image").unwrap().id;
+        configure_sent_images(false);
+        assert_eq!(sent_image(id).as_deref(), Some("/9j/abc"));
+        clear();
+        assert!(sent_image(id).is_none());
         configure(false, 50, 128);
     }
     #[test]

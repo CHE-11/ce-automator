@@ -492,7 +492,9 @@ impl Owner {
                     .is_some_and(|gap| gap <= self.config.double_escape_window)
                 {
                     self.last_escape = None;
-                    let _ = self.interrupt(Terminated).await;
+                    if !matches!(self.status.state, Paused | Terminated) {
+                        let _ = self.interrupt(Paused).await;
+                    }
                     return;
                 }
                 self.status.state == Reviewing

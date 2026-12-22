@@ -138,6 +138,14 @@ impl Socket {
     pub async fn send(&mut self, request: Request<'_>) -> Result<(), ModelError> {
         let packet = rmp_serde::to_vec_named(&request)
             .map_err(|_| ModelError::Protocol("Cannot encode v106 packet".into()))?;
+        if crate::debug::enabled()
+            && let (Request::Obs { frame, .. } | Request::Warmup { frame }) = request
+        {
+            use base64::{Engine, engine::general_purpose::STANDARD};
+            crate::debug::request("Vision", &serde_json::json!({
+                "model": "Dexter", "jpeg": STANDARD.encode(frame)
+            }));
+        }
         self.0
             .send(Message::Binary(packet.into()))
             .await

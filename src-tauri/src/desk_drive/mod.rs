@@ -67,6 +67,7 @@ pub async fn desk_drive_debug(
     webview: Webview,
     action: String,
     revision: Option<u64>,
+    image_id: Option<u64>,
 ) -> Result<Value, String> {
     use deskdrive::debug;
     if crate::guest::active() || !webview.label().starts_with("tab-")
@@ -75,8 +76,12 @@ pub async fn desk_drive_debug(
         return Err("Open DeskDrive settings to view diagnostics.".into());
     }
     match action.as_str() {
-        "start" => debug::configure(true, 10, 0),
-        "stop" => debug::configure(false, 10, 0),
+        "start" => debug::configure_sent_images(true),
+        "stop" => debug::configure_sent_images(false),
+        "image" => {
+            let image = image_id.and_then(debug::sent_image);
+            return Ok(json!(image.as_deref()));
+        }
         "clear" => debug::clear(),
         "read" => {}
         _ => return Err("Unknown debug action.".into()),
@@ -88,6 +93,7 @@ pub async fn desk_drive_debug(
         "id": e.id, "turn": e.turn, "request": e.request,
         "at": e.at.as_millis(), "kind": e.kind, "text": e.text.as_str(),
         "model": e.model.as_ref(), "elapsed": e.elapsed.map(|d| d.as_millis()),
+        "hasImage": matches!(e.media, Some(debug::Media::Encoded(_))),
     })).collect();
     Ok(json!({ "enabled": enabled, "revision": revision, "rows": rows }))
 }
@@ -110,7 +116,7 @@ async fn run(
     routes.performance.unwrap_or_default().apply();
     let _window = hud::create(app, &s.config)?;
     let h = control::start_control(
-        control::ControlConfig { deadband_px: 0., ..Default::default() },
+        control::ControlConfig::default().without_motion_pause(),
         desktop,
         Arc::new(bridge),
         (!s.config.text_only).then(|| audio.clone()),

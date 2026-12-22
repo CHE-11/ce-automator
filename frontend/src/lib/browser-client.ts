@@ -8,6 +8,10 @@ export function deskDriveDebug(action: "read" | "start" | "stop" | "clear", revi
   return invoke<DeskDriveDebugFeed | null>("desk_drive_debug", { action, revision });
 }
 
+export function deskDriveDebugImage(imageId: number) {
+  return invoke<string | null>("desk_drive_debug", { action: "image", imageId });
+}
+
 export function deskDriveCredentials(routes: string) {
   return invoke<DeskDriveKeyStatus>("desk_drive_credentials", { routes });
 }

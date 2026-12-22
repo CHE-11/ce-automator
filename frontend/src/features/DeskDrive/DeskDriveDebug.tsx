@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { DeskDriveDebugFeed } from "@type/browser";
 import { deskDriveDebug } from "@/lib/browser-client";
+import { DeskDriveDebugImage } from "./DeskDriveDebugImage";
 
 const button = "rounded-md border border-white/10 px-3 py-1.5 hover:bg-white/10 disabled:opacity-40";
 
@@ -30,13 +31,17 @@ export function DeskDriveDebug() {
     let disposed = false;
     let timer: number;
     let revision: number | undefined;
+    // Keep the selected row mounted while new events rotate out of the feed.
+    const viewingImage = () => document.querySelector("dialog[id^='desk-drive-image-'][open]");
     async function poll() {
       try {
-        if (!document.hidden) {
+        if (!document.hidden && !viewingImage()) {
           const next = await deskDriveDebug("read", revision);
           if (disposed) return;
-          revision = next?.revision ?? revision;
-          accept(next);
+          if (!viewingImage()) {
+            revision = next?.revision ?? revision;
+            accept(next);
+          }
         }
       } catch (reason) {
         if (!disposed) setError(String(reason));
@@ -74,8 +79,8 @@ export function DeskDriveDebug() {
     </div>
     <p id="desk-drive-debug-note" className="text-xs leading-5 text-zinc-400">
       Capture stays on when you leave this page until you stop it or exit the app.
-      Text may contain private data. The latest 100 events are shown newest first.
-      Images and audio are excluded.
+      Text and images sent to models may contain private data. The latest 100 events appear newest first.
+      Images stay in memory until cleared or evicted. Audio is excluded.
     </p>
     {error && <p id="desk-drive-debug-error" role="alert" className="text-red-300">{error}</p>}
     {feed && !rows?.length && <p id="desk-drive-debug-empty" className="py-6 text-center text-zinc-400">
@@ -92,6 +97,8 @@ export function DeskDriveDebug() {
         </header>
         <EventBody id={id + "-body"} stream={row.kind === "Provider response" || row.kind === "Assistant"}
           text={row.text + (row.elapsed !== null ? " · " + row.elapsed + " ms" : "")} />
+        {row.hasImage ? <DeskDriveDebugImage imageId={row.id} request={row.request} /> :
+          row.kind === "Sent image" && <p id={id + "-expired"} className="px-3 pb-3 text-xs text-zinc-400">Image no longer available</p>}
       </article>;
     })}
   </>;
