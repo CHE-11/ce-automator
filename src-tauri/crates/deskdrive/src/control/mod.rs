@@ -191,6 +191,8 @@ pub struct ControlConfig {
     pub push_to_talk: Option<PushToTalk>,
     /// Present a paused session without opening a microphone stream on startup.
     pub start_paused: bool,
+    /// Only double Escape can pause via physical input.
+    pub explicit_pause_only: bool,
     pub deadband_px: f64,
     pub double_escape_window: Duration,
     pub review_timeout: Duration,
@@ -211,6 +213,7 @@ impl Default for ControlConfig {
         Self {
             push_to_talk: None,
             start_paused: false,
+            explicit_pause_only: false,
             deadband_px: 6.,
             double_escape_window: Duration::from_millis(400),
             review_timeout: Duration::from_secs(10),

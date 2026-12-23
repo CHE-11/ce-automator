@@ -556,8 +556,9 @@ impl Owner {
                     }
                     return;
                 }
-                self.status.state == Reviewing
+                !self.config.explicit_pause_only && self.status.state == Reviewing
             }
+            _ if self.config.explicit_pause_only => return,
             InputKind::Key { pressed, .. } => pressed,
             // While reviewing, the user owns the pointer and must reach the Pill.
             InputKind::Motion { dx, dy } => {

@@ -90,9 +90,12 @@ export function DeskDriveHudView({session:s,send,error}: ReturnType<typeof useDe
       <button id="desk-drive-dock" className={button} title={docked?"Undock DeskDrive":"Dock to top"} aria-pressed={docked}
         onClick={()=>{setHovered(false);setDocked(!docked);}}><PanelBottomOpen size={22} className={cn(docked && "text-sky-300")}/></button>
       <button id="desk-drive-settings" className={button} title="DeskDrive settings" onClick={()=>void send("settings")}><Settings size={22}/></button>
-      <button id="desk-drive-pause" disabled={launching || !!s.review}
+      <button id="desk-drive-pause" disabled={launching}
         className={cn(button,initialStart && "h-10 w-24 shrink-0 grid-flow-col gap-1 rounded-full bg-emerald-400 px-3 font-bold tracking-wide text-emerald-950 hover:bg-emerald-300 focus-visible:ring-emerald-200 disabled:opacity-60")}
         title={initialStart?"Start DeskDrive":paused?"Resume":"Pause and cancel current action"}
+        onKeyDown={event=>{
+          if (!paused && (event.key==="Enter" || event.key===" ")) event.preventDefault();
+        }}
         onClick={()=>void send(paused?"resume":"pause")}>
         {initialStart ? <><Play size={16} fill="currentColor" aria-hidden/>START</> : paused ? <Play size={22}/> : <Pause size={17}/>}
       </button>

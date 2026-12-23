@@ -232,6 +232,7 @@ fn unicode_pairs(ch: char, inputs: &mut [INPUT; 4]) -> &[INPUT] {
 }
 
 struct Watch {
+    escape_only: bool,
     talk: Option<crate::control::PushToTalk>,
     space: Cell<Option<bool>>,
     last_space: Cell<Option<Instant>>,
@@ -264,6 +265,10 @@ impl Watch {
     }
 
     fn on_mouse(&self, message: u32, event: &MSLLHOOKSTRUCT) {
+        // Keep pointer bursts out of the bounded input queue in HUD mode.
+        if self.escape_only {
+            return;
+        }
         // Track both sources so the next hardware delta never includes a
         // preceding SendInput jump.
         let previous = self.cursor.replace(event.pt);
@@ -349,6 +354,9 @@ impl Watch {
         let src = source(event.flags, LLKHF_INJECTED, event.dwExtraInfo);
         let pressed = event.flags & LLKHF_UP == 0;
         let escape = event.vkCode == u32::from(VK_ESCAPE);
+        if self.escape_only && (!escape || src != InputSource::Physical) {
+            return;
+        }
         // Auto-repeat from one held Escape must not count as a second tap.
         if escape && src == InputSource::Physical && self.escape_down.replace(pressed) && pressed {
             return;
@@ -426,6 +434,7 @@ impl Drop for Hooks {
 }
 
 fn watch(
+    escape_only: bool,
     talk: Option<crate::control::PushToTalk>,
     tx: &broadcast::Sender<Result<InputEvent, String>>,
     ready: mpsc::SyncSender<()>,
@@ -437,6 +446,7 @@ fn watch(
     }
     WATCH.with(|state| {
         let _ = state.set(Watch {
+            escape_only,
             talk,
             space: Cell::new(
                 (unsafe { GetAsyncKeyState(i32::from(VK_SPACE)) } < 0).then_some(false),
@@ -477,13 +487,14 @@ fn watch(
 
 pub(super) fn events(
     talk: Option<crate::control::PushToTalk>,
+    escape_only: bool,
 ) -> BoxStream<'static, Result<InputEvent, DesktopError>> {
     let (tx, rx) = broadcast::channel(512);
     let (ready, installed) = mpsc::sync_channel(1);
     let thread = std::thread::Builder::new()
         .name("deskdrive-input".into())
         .spawn(move || {
-            let result = watch(talk.clone(), &tx, ready);
+            let result = watch(escape_only, talk.clone(), &tx, ready);
             if let Some(talk) = talk {
                 talk.abort();
             }
@@ -596,6 +607,7 @@ mod tests {
     fn push_to_talk_requires_a_fresh_physical_press_and_pairs_release() {
         let key = crate::control::PushToTalk::default();
         let watch = Watch {
+            escape_only: true,
             tx: broadcast::channel(8).0,
             cursor: Cell::default(),
             escape_down: Cell::default(),
@@ -639,6 +651,7 @@ mod tests {
     fn held_escape_is_one_tap_until_physical_release() {
         let (tx, mut rx) = broadcast::channel(8);
         let watch = Watch {
+            escape_only: true,
             talk: None,
             space: Cell::default(),
             last_space: Cell::default(),
@@ -646,6 +659,11 @@ mod tests {
             cursor: Cell::default(),
             escape_down: Cell::new(false),
         };
+        for _ in 0..1024 {
+            watch.on_mouse(WM_MOUSEMOVE, &MSLLHOOKSTRUCT::default());
+            watch.on_key(&KBDLLHOOKSTRUCT::default());
+        }
+        assert!(rx.is_empty());
         let mut event = KBDLLHOOKSTRUCT {
             vkCode: u32::from(VK_ESCAPE),
             ..Default::default()

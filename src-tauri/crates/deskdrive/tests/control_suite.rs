@@ -140,6 +140,7 @@ async fn push_to_talk_only_opens_during_hold_and_interrupts_on_silent_tap() {
             .start_with_config(ControlConfig {
                 push_to_talk: Some(key.clone()),
                 start_paused: true,
+                explicit_pause_only: true,
                 ..config()
             })
             .await;
@@ -625,7 +626,10 @@ fn key(key: &str) -> InputKind {
 #[tokio::test(start_paused = true)]
 async fn double_escape_pauses_active_work_and_keeps_hud_controls_available() {
     let io = Arc::new(Harness::default());
-    let control = io.start_with_config(config().without_motion_pause()).await;
+    let control = io.start_with_config(ControlConfig {
+        explicit_pause_only: true,
+        ..config()
+    }).await;
     io.physical(InputKind::Motion { dx: 1., dy: 0. });
     assert_eq!(control.status().await.unwrap().state, SessionState::Ready);
     let active = control.clone();
@@ -634,6 +638,14 @@ async fn double_escape_pauses_active_work_and_keeps_hud_controls_available() {
             async move { submit(&active, Update::Ready(Action::Text("slow".into()))).await },
         );
     until_logged(&io, "holding").await;
+    io.physical(key("Key"));
+    io.physical(key("Space"));
+    io.physical(InputKind::Scroll { delta: 1 });
+    io.physical(InputKind::Button {
+        button: MouseButton::Left,
+        pressed: true,
+        on_overlay: false,
+    });
     io.physical(key("Escape"));
     io.physical(InputKind::Motion {
         dx: 300.,
@@ -645,6 +657,8 @@ async fn double_escape_pauses_active_work_and_keeps_hud_controls_available() {
     assert!(pending.await.unwrap().is_err());
     io.hud.push(OverlayEvent::ResumeClicked);
     until_state(&control, SessionState::Ready).await;
+    io.hud.push(OverlayEvent::PauseClicked);
+    until_state(&control, SessionState::Paused).await;
     io.hud.push(OverlayEvent::StopClicked);
     until_state(&control, SessionState::Terminated).await;
 }

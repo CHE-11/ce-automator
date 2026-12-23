@@ -167,6 +167,40 @@ impl Live {
         };
         let mut open = true;
         let mut ready_frame: Option<EncodedFrame> = None;
+        // open_brain queues a complete push-to-talk turn before opening the
+        // socket. VAD can finish the recorded question on the first PCM packet.
+        // Prime video first, without waiting for future live microphone input.
+        if session.managed {
+            let mut initial = Vec::new();
+            for _ in 0..3 {
+                match input.next().now_or_never() {
+                    Some(Some(item)) => initial.push(item),
+                    Some(None) => {
+                        input = futures::stream::empty().boxed();
+                        break;
+                    }
+                    None => break,
+                }
+            }
+            if matches!(
+                initial.as_slice(),
+                [
+                    BrainInput::Audio(_),
+                    BrainInput::Observation { .. },
+                    BrainInput::AudioEnd
+                ]
+            ) && let BrainInput::Observation {
+                observation,
+                scene_revision,
+            } = initial.remove(1)
+            {
+                session.stage_frame(observation, scene_revision);
+                session.admit_latest();
+                ready_frame = session.encoding.next().await;
+            }
+            input = futures::stream::iter(initial).chain(input).boxed();
+        }
+        let mut priming = ready_frame.is_some();
         let mut next_frame = Instant::now();
         loop {
             // A readable call still belongs to the last transmitted frame, and
@@ -187,6 +221,7 @@ impl Live {
                         ready_frame = None;
                     }
                     if open
+                        && !priming
                         && let Some(item) = tokio::task::unconstrained(input.next()).now_or_never()
                     {
                         let eligible = ready_frame.is_none() && Instant::now() >= next_frame;
@@ -248,6 +283,7 @@ impl Live {
                         }
                     }
                     session.scene = scene;
+                    priming = false;
                     session.awaiting_turn = true;
                     continue;
                 }

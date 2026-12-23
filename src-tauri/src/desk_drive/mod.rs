@@ -155,6 +155,7 @@ async fn run(
         Some(deskdrive::desktop::BrowserTabs { active, ids })
     }));
     desktop.push_to_talk = Some(s.talk.clone());
+    desktop.escape_only = true;
     let desktop = Arc::new(desktop);
     s.desktop
         .set(desktop.clone())
@@ -177,10 +178,10 @@ async fn run(
     let h = control::start_control(
         control::ControlConfig {
             start_paused: true,
+            explicit_pause_only: desktop.escape_only,
             push_to_talk: Some(s.talk.clone()),
             ..Default::default()
-        }
-        .without_motion_pause(),
+        },
         desktop,
         Arc::new(bridge),
         (!s.config.text_only).then(|| audio.clone()),

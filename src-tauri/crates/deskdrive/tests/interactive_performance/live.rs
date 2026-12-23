@@ -61,6 +61,19 @@ async fn push_to_talk_transcript_keeps_the_delivered_click_frame() {
             while !audio || !video || (push_to_talk && !ended) {
                 let packet = receive(&mut ws).await;
                 let input = &packet["realtimeInput"];
+                // Buffered speech can trigger a reply through VAD even before AudioEnd.
+                if push_to_talk && !video {
+                    assert!(
+                        input["video"].is_object(),
+                        "release screenshot must precede speech"
+                    );
+                }
+                if !push_to_talk && !audio {
+                    assert!(
+                        input["audio"].is_object(),
+                        "continuous microphone must not wait"
+                    );
+                }
                 audio |= input["audio"].is_object();
                 video |= input["video"].is_object();
                 ended |= input["audioStreamEnd"] == true;

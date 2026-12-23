@@ -33,6 +33,7 @@ const TEXT_CHAR_GAP: std::time::Duration = std::time::Duration::from_millis(15);
 pub struct Win32Desktop {
     pub tab_snapshot: Option<Arc<dyn Fn(isize) -> Option<super::BrowserTabs> + Send + Sync>>,
     pub push_to_talk: Option<crate::control::PushToTalk>,
+    pub escape_only: bool,
     core: Arc<DesktopCore>,
     display: Arc<std::sync::Mutex<DisplayChoice>>,
     // Only the focus overlay reads this. Capture and input always use display.
@@ -124,6 +125,7 @@ fn picker_preview_does_not_switch_capture() {
     let desktop = Win32Desktop {
         tab_snapshot: None,
         push_to_talk: None,
+        escape_only: false,
         core: Arc::default(),
         display: Default::default(),
         hover: Default::default(),
@@ -249,6 +251,7 @@ impl Win32Desktop {
         let desktop = Self {
             tab_snapshot: None,
             push_to_talk: None,
+            escape_only: false,
             core: Arc::default(),
             display: Default::default(),
             hover: Default::default(),
@@ -625,7 +628,7 @@ impl Driver for Win32Desktop {
     }
 
     fn input_events(&self) -> BoxStream<'static, Result<InputEvent, DesktopError>> {
-        input::events(self.push_to_talk.clone())
+        input::events(self.push_to_talk.clone(), self.escape_only)
     }
 
     fn caps(&self) -> Capabilities {

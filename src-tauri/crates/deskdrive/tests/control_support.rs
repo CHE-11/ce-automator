@@ -84,6 +84,7 @@ pub fn config() -> ControlConfig {
     ControlConfig {
         push_to_talk: None,
         start_paused: false,
+        explicit_pause_only: false,
         deadband_px: 6.,
         double_escape_window: Duration::from_millis(400),
         review_timeout: Duration::from_secs(10),
