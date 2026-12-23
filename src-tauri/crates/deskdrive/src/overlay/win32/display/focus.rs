@@ -13,7 +13,7 @@ impl FocusOverlay {
             if register_layers().is_err() {
                 return;
             }
-            let mut outline = Outline::default();
+            let mut outlines = Vec::<Outline>::new();
             let mut badges = Vec::new();
             let mut until = Instant::now();
             let mut renderer = None;
@@ -36,11 +36,32 @@ impl FocusOverlay {
                 if Instant::now() >= until {
                     badges.clear();
                 }
-                if width == 0 || desktop.focus_bounds()
-                    .and_then(|bounds| outline.draw_border(bounds, width, color)).is_none()
-                {
-                    outline = Outline::default();
+                let hover = desktop.hovered_source();
+                if width == 0 && hover.is_none() {
+                    outlines.clear();
+                    continue;
                 }
+                let thickness = if width == 0 { 3 } else { width };
+                let mut count = 0;
+                let mut draw = |bounds| {
+                    if count == outlines.len() {
+                        outlines.push(Outline::default());
+                    }
+                    if outlines[count].draw_border(bounds, thickness, color).is_none() {
+                        outlines[count] = Outline::default();
+                    }
+                    count += 1;
+                };
+                if hover == Some(DisplayChoice::All) {
+                    if let Ok(screens) = desktop.screens() {
+                        for screen in screens {
+                            draw(screen.bounds);
+                        }
+                    }
+                } else if let Some(bounds) = desktop.focus_bounds(hover.unwrap_or_else(|| desktop.choice())) {
+                    draw(bounds);
+                }
+                outlines.truncate(count);
             }
         })?;
         Ok(Self(tx))

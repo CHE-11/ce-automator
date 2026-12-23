@@ -114,6 +114,195 @@ fn voiced_onset() -> Pcm {
     vec![2_048; 4_800]
 }
 
+async fn wait_for_talk(condition: impl Fn() -> bool) {
+    timeout(Duration::from_secs(3), async {
+        while !condition() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn push_to_talk_only_opens_during_hold_and_interrupts_on_silent_tap() {
+    for duplex in [true, false] {
+        let io = Arc::new(Harness {
+            capabilities: ModelCapabilities {
+                speech_input: true,
+                brain_audio_input: duplex,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let key = PushToTalk::default();
+        let control = io
+            .start_with_config(ControlConfig {
+                push_to_talk: Some(key.clone()),
+                start_paused: true,
+                ..config()
+            })
+            .await;
+        assert!(!key.press());
+        control.resume().await.unwrap();
+        until_state(&control, SessionState::Ready).await;
+        assert!(io.microphones.lock().unwrap().is_empty());
+        assert!(key.press());
+        assert!(!key.press());
+        wait_for_talk(|| io.microphones.lock().unwrap().len() == 1).await;
+        let mic = io.microphones.lock().unwrap()[0].clone();
+        io.scripted_speech
+            .lock()
+            .unwrap()
+            .push_back(deskdrive::models::SpeechEvent::Final("hello".into()));
+        mic.unbounded_send(voiced_onset()).unwrap();
+        tokio::task::yield_now().await;
+        assert!(io.brains.lock().unwrap().is_empty());
+        key.release();
+        wait_for_talk(|| io.brain_inputs.lock().unwrap().len() >= if duplex { 3 } else { 2 }).await;
+        assert!(mic.is_closed());
+        let inputs = io.brain_inputs.lock().unwrap().clone();
+        if duplex {
+            assert!(matches!(&inputs[0], BrainInput::Audio(samples) if *samples == voiced_onset()));
+            assert!(matches!(inputs.last(), Some(BrainInput::AudioEnd)));
+        } else {
+            assert!(matches!(&inputs[0], BrainInput::Text(text) if text == "hello"));
+        }
+        let (ctx, reply) = io.brains.lock().unwrap()[0].clone();
+        reply
+            .unbounded_send(BrainEvent::Audio(vec![1000; 2400]))
+            .unwrap();
+        wait_for_talk(|| io.trace.lock().unwrap().contains(&"play")).await;
+        io.trace.lock().unwrap().clear();
+        assert!(key.press());
+        key.release();
+        until_state(&control, SessionState::Ready).await;
+        assert!(ctx.cancellation_token.is_cancelled());
+        assert!(io.trace.lock().unwrap().contains(&"flush"));
+        assert!(
+            reply
+                .unbounded_send(BrainEvent::Audio(vec![10; 240]))
+                .is_err()
+        );
+        assert_eq!(io.brains.lock().unwrap().len(), 1);
+        assert_eq!(io.microphones.lock().unwrap().len(), 1);
+        assert!(io.applied.lock().unwrap().is_empty());
+        control.stop().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn push_to_talk_aborts_on_mute_device_loss_pause_and_edit() {
+    let io = duplex_harness();
+    let key = PushToTalk::default();
+    let control = io
+        .start_with_config(ControlConfig {
+            push_to_talk: Some(key.clone()),
+            ..config()
+        })
+        .await;
+    until_state(&control, SessionState::Ready).await;
+    for i in 0..5 {
+        assert!(key.press());
+        wait_for_talk(|| io.microphones.lock().unwrap().len() == i + 1).await;
+        let mic = io.microphones.lock().unwrap()[i].clone();
+        mic.unbounded_send(voiced_onset()).unwrap();
+        tokio::task::yield_now().await;
+        match i {
+            0 => key.mute(true),
+            1 => key.abort(),
+            2 => mic.close_channel(),
+            3 => io.hud.push(OverlayEvent::PauseClicked),
+            _ => control.begin_edit().await.unwrap(),
+        }
+        wait_for_talk(|| mic.is_closed() && !key.held()).await;
+        if i >= 3 {
+            assert!(!key.press());
+            control.resume().await.unwrap();
+        }
+        key.release();
+        if i == 0 {
+            assert!(key.press());
+            key.release();
+            key.mute(false);
+        }
+        until_state(&control, SessionState::Ready).await;
+        assert!(io.brains.lock().unwrap().is_empty());
+    }
+    control.stop().await.unwrap();
+    assert!(!key.press());
+}
+
+#[tokio::test]
+async fn push_to_talk_text_only_tap_withdraws_approval_and_rejects_late_confirm() {
+    let io = Arc::new(Harness::default());
+    let key = PushToTalk::default();
+    let control = io
+        .start_with_config(ControlConfig {
+            push_to_talk: Some(key.clone()),
+            ..config()
+        })
+        .await;
+    let id = review(&control, delete()).await;
+    assert!(key.press());
+    until_state(&control, SessionState::Ready).await;
+    key.release();
+    io.hud.push(OverlayEvent::ConfirmClicked(id));
+    assert!(control.status().await.unwrap().review_id.is_none());
+    assert!(io.applied.lock().unwrap().is_empty());
+    assert!(io.microphones.lock().unwrap().is_empty());
+    control.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn push_to_talk_empty_holds_and_old_sessions_cannot_submit() {
+    let io = duplex_harness();
+    let old = PushToTalk::default();
+    let control = io
+        .start_with_config(ControlConfig {
+            push_to_talk: Some(old.clone()),
+            ..config()
+        })
+        .await;
+    until_state(&control, SessionState::Ready).await;
+    assert!(old.press());
+    wait_for_talk(|| !io.microphones.lock().unwrap().is_empty()).await;
+    let pending = io.microphones.lock().unwrap()[0].clone();
+    old.release();
+    wait_for_talk(|| pending.is_closed()).await;
+    assert!(pending.unbounded_send(voiced_onset()).is_err());
+    control.stop().await.unwrap();
+
+    let io = duplex_harness();
+    let key = PushToTalk::default();
+    let next = io
+        .start_with_config(ControlConfig {
+            push_to_talk: Some(key.clone()),
+            ..config()
+        })
+        .await;
+    until_state(&next, SessionState::Ready).await;
+    assert!(!old.press());
+    assert!(key.press());
+    wait_for_talk(|| io.microphones.lock().unwrap().len() == 1).await;
+    let mic = io.microphones.lock().unwrap()[0].clone();
+    old.release();
+    mic.unbounded_send(vec![0; 16000]).unwrap();
+    tokio::task::yield_now().await;
+    assert!(key.held());
+    key.release();
+    wait_for_talk(|| mic.is_closed()).await;
+    assert!(io.brains.lock().unwrap().is_empty());
+    assert!(key.press());
+    wait_for_talk(|| io.microphones.lock().unwrap().len() == 2).await;
+    let fresh = io.microphones.lock().unwrap()[1].clone();
+    fresh.unbounded_send(voiced_onset()).unwrap();
+    tokio::task::yield_now().await;
+    key.release();
+    wait_for_talk(|| io.brains.lock().unwrap().len() == 1).await;
+    next.stop().await.unwrap();
+}
+
 fn duplex_harness() -> Arc<Harness> {
     Arc::new(Harness {
         capabilities: ModelCapabilities {

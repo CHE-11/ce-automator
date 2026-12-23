@@ -756,7 +756,22 @@ export type DeskDriveKeyStatus = {
 };
 export type DeskDriveKeyInput = { slot: string; label: string; key: string; approvedOrigin?: string };
 
+export type DeskDriveTargeting = {
+  automationMs: number;
+  ocr: boolean;
+  endpoint: string;
+  model: string;
+  allowRemote: boolean;
+};
+export type DeskDriveTargetingStatus = { automation: boolean; ocr: boolean };
+export type DeskDriveIconResult = {
+  icon: string;
+  outcome: "hit" | "miss" | "falsePositive" | "absent" | "unresolved" | "invalid" | "error";
+  elapsedMs: number;
+};
+
 export type DeskDriveConfig = {
+  targeting: DeskDriveTargeting;
   routes: string;
   credentials: Record<string, string>;
   microphone: string;
@@ -793,7 +808,7 @@ export interface DeskDriveDebugFeed {
   }[];
 }
 
-export type DeskDriveAction = "clearConversation" | "start" | "stop" | "status" | "showNumbers" | "sources" | "source" | "devices" | "inputLevels" | "test" | "pause" | "resume" | "edit" | "command" | "cancel" | "confirm" | "reject" | "mic" | "mute" | "expand" | "settings" | "playback" | "meter" | "stopMeter";
+export type DeskDriveAction = "clearConversation" | "start" | "stop" | "status" | "showNumbers" | "sources" | "previewSource" | "source" | "devices" | "inputLevels" | "test" | "pause" | "resume" | "edit" | "command" | "cancel" | "confirm" | "reject" | "mic" | "mute" | "expand" | "settings" | "playback" | "meter" | "stopMeter";
 export type DeskDriveSession = {
   activity?: string | null;
   hasStarted?: boolean;
@@ -804,6 +819,7 @@ export type DeskDriveSession = {
   level?: number;
   muted?: boolean;
   speaking?: boolean;
+  recording?: boolean;
   microphone?: string;
   scale?: number;
   textOnly?: boolean;

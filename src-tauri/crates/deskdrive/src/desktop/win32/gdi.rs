@@ -198,3 +198,73 @@ impl Drop for Dib {
         }
     }
 }
+
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "requires installed Windows OCR language support"]
+async fn native_ocr_resolves_offset_text_in_memory() {
+    use crate::{desktop::Observation, resolver::ocr};
+    use std::sync::Arc;
+    let frame = {
+        let mut dib = Dib::new(800, 160).unwrap();
+        let dc = dib.upload(&vec![255; 800 * 160 * 4]).unwrap();
+        let text: Vec<u16> = "Try again".encode_utf16().collect();
+        // SAFETY: use only the fixture's memory DC and release its font after rendering.
+        unsafe {
+            use windows_sys::Win32::Graphics::Gdi::*;
+            let font = CreateFontW(
+                -48,
+                0,
+                0,
+                0,
+                400,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                windows_sys::core::w!("Segoe UI"),
+            );
+            assert!(!font.is_null());
+            let old = SelectObject(dc, font);
+            let drawn = TextOutW(dc, 50, 50, text.as_ptr(), text.len() as i32);
+            GdiFlush();
+            SelectObject(dc, old);
+            DeleteObject(font);
+            assert_ne!(drawn, 0);
+            RgbaImage::from_raw(
+                800,
+                160,
+                std::slice::from_raw_parts(dib.bits, dib.len).to_vec(),
+            )
+            .unwrap()
+        }
+    };
+    let bounds = Rect {
+        x: 506,
+        y: 176,
+        width: 1600,
+        height: 320,
+    };
+    let view = Observation {
+        observation_id: 1,
+        captured_at: tokio::time::Instant::now(),
+        frame: Arc::new(frame),
+        bounds,
+        source: Default::default(),
+        active_window: None,
+        monitors: vec![],
+        pointer: None,
+    };
+    let start = std::time::Instant::now();
+    let words = ocr::read(&view).await.unwrap();
+    let hits = ocr::phrases(&words, "Try again", bounds);
+    println!("OCR {:?}, candidates {hits:?}", start.elapsed());
+    assert_eq!(hits.len(), 1);
+    assert!((610..1050).contains(&hits[0].physical.0));
+    assert!((275..392).contains(&hits[0].physical.1));
+    assert!(Arc::ptr_eq(&words, &ocr::read(&view).await.unwrap()));
+}

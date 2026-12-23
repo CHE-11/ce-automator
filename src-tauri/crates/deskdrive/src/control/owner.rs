@@ -267,6 +267,11 @@ impl Owner {
         inputs: BoxStream<'static, Result<InputEvent, DesktopError>>,
         hud: BoxStream<'static, Result<OverlayEvent, OverlayError>>,
     ) {
+        let talk = self.config.push_to_talk.clone().unwrap_or_default();
+        let mut keys = talk.subscribe();
+        keys.mark_changed();
+        let mut last_press = 0;
+        let mut turn: Option<talk::Turn> = None;
         let mut inputs = inputs.fuse();
         let mut hud = hud.fuse();
         let mut state = self.status.state;
@@ -274,6 +279,11 @@ impl Owner {
         network.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             let draining_audio = self.finish_if_idle().await;
+            let playing = matches!(self.status.state, Ready | Listening | Running | Reviewing);
+            talk.playing(playing);
+            if !playing {
+                turn = None;
+            }
             if state != self.status.state {
                 state = self.status.state;
                 if crate::debug::enabled() {
@@ -295,6 +305,25 @@ impl Owner {
                 || (self.speech.is_some() && !has_pending);
             tokio::select! {
                 biased;
+                _ = keys.changed() => {
+                    let key = *keys.borrow_and_update();
+                    if key.discard { turn = None; }
+                    if key.id == last_press { continue; }
+                    last_press = key.id;
+                    turn = None;
+                    if !playing || !key.playing { continue; }
+                    self.resume_prompt = None;
+                    if self.interrupt(Ready).await.is_err() || self.status.state != Ready {
+                        talk.abort();
+                        continue;
+                    }
+                    if key.down && !key.discard && self.models.capabilities.speech_input
+                        && let Some(audio) = self.audio.clone() {
+                        turn = Some(talk::record(audio, keys.clone(), key.id,
+                            self.models.speech.clone(), self.models.capabilities.brain_audio_input,
+                            self.context(self.token.child_token()), self.config.model_timeout));
+                    }
+                }
                 _ = network.tick(), if self.needs_network_check() => {
                     self.connectivity_changed(self.disconnected()).await;
                 }
@@ -318,6 +347,24 @@ impl Owner {
                     Some(control) => self.control(control).await,
                     None => break,
                 },
+                result = async { turn.as_mut().unwrap().await }, if turn.is_some() => {
+                    turn = None;
+                    if keys.has_changed().unwrap_or(true) { continue; }
+                    match result {
+                        Ok(Some(BrainInput::Text(text))) => {
+                            self.speech_event(Some(Ok(SpeechEvent::Final(text)))).await;
+                        }
+                        Ok(Some(prompt)) => {
+                            self.status.state = Running;
+                            self.prepare_brain(prompt, None);
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            talk.abort();
+                            self.report_error(error);
+                        }
+                    }
+                }
                 work = next_work(
                     &mut self.dialogue,
                     &mut self.playback,
@@ -451,7 +498,7 @@ impl Owner {
     async fn overlay_event(&mut self, event: OverlayEvent) {
         match event {
             OverlayEvent::PauseClicked => {
-                if matches!(self.status.state, Listening | Running | Reviewing) {
+                if matches!(self.status.state, Ready | Listening | Running | Reviewing) {
                     let _ = self.interrupt(Paused).await;
                 }
             }
@@ -641,6 +688,9 @@ impl Owner {
         let started = std::time::Instant::now();
         let active = self.job.is_some() || self.dialogue.is_some() || self.playback.is_some();
         if matches!(state, Paused | Terminated | Editing) {
+            if let Some(talk) = &self.config.push_to_talk {
+                talk.playing(false);
+            }
             self.resume_prompt = None;
         }
         let leaving_running = self.status.state == Running && state == Listening;
@@ -773,6 +823,22 @@ impl Owner {
                 if let Ok(BrainInput::Text(text)) = &result {
                     let caps = self.desktop.capabilities();
                     let active = self.last.as_ref().and_then(|o| o.active_window.as_ref());
+                    if let Some(point) = self
+                        .last
+                        .as_ref()
+                        .and_then(|o| crate::resolver::user_click(text, o.bounds))
+                    {
+                        self.submit_instant(
+                            Update::Ready(Action::Click {
+                                target: Target::Point(point),
+                                button: MouseButton::Left,
+                                count: 1,
+                            }),
+                            reply,
+                        )
+                        .await;
+                        return;
+                    }
                     if text == "click here"
                         && crate::performance::current().is_some_and(|p| p.commands)
                     {
@@ -800,7 +866,11 @@ impl Owner {
                     }
                     if caps.capture
                         && caps.input_injection
-                        && let Some(update) = instant::parse_browser(text, active)
+                        && let Some(update) = instant::parse_browser(text, active).or_else(|| {
+                            let shortcut = instant::browser_shortcut(text)?;
+                            self.desktop.browser_tabs(active?)?;
+                            Some(shortcut)
+                        })
                     {
                         self.submit_instant(update, reply).await;
                         return;
@@ -871,6 +941,7 @@ impl Owner {
 
     fn work(&self) -> Work {
         Work {
+            original: self.hud_command.clone().unwrap_or_default(),
             ctx: self.context(self.token.child_token()),
             verify: self.models.verify.clone(),
             motor: self.models.motor.clone(),
@@ -946,7 +1017,8 @@ impl Owner {
         })
     }
 
-    async fn submit(&mut self, envelope: Envelope, update: Update, reply: Destination) {
+    async fn submit(&mut self, envelope: Envelope, update: Update, mut reply: Destination) {
+        reply.inspect = matches!(&update, Update::Ready(Action::Inspect { .. }));
         if reply.command_id.is_some()
             && crate::performance::current().is_some()
             && let Err(reason) = self.memory.request(
@@ -1077,7 +1149,37 @@ impl Owner {
                 if sequencing || stale {
                     let baseline = work.before().await?;
                     let latest = work.capture(work.capture_request.clone()).await?;
-                    if let Gate::Block(reason) = gate::recheck(&baseline, &latest) {
+                    let check = match &update {
+                        Update::Ready(Action::Click {
+                            target: Target::Query(_) | Target::Semantic(_),
+                            ..
+                        }) if work.desktop.capture_backend() == Some("Win32")
+                            && !sequencing
+                            && (gate::same_context(&baseline, &latest)
+                                || crate::resolver::validation::may_relocate(
+                                    &baseline, &latest,
+                                ))
+                            && !matches!(
+                                gate::classify(&update, 0, Duration::ZERO),
+                                Gate::Review { .. }
+                            ) =>
+                        {
+                            Gate::Allow
+                        }
+                        Update::Ready(Action::Click {
+                            target: Target::Point(point),
+                            count: 1,
+                            ..
+                        }) if !sequencing
+                            && !instant
+                            && crate::performance::current().is_some_and(|p| p.validate_clicks) =>
+                        {
+                            gate::recheck_click(&baseline, &latest, *point)
+                        }
+                        _ => gate::recheck(&baseline, &latest),
+                    };
+                    if let Gate::Block(reason) = check {
+                        crate::debug::event("Targeting", &reason);
                         return Ok(ResultMsg::Failed(reason));
                     }
                 }
@@ -1092,6 +1194,18 @@ impl Owner {
                     && !matches!(update, Update::Ready(Action::Inspect { .. }));
                 let typing = matches!(&update, Update::Ready(Action::Text(_)));
                 let result = match work.execute(update).await {
+                    Err(ControlError::Desktop(DesktopError::TargetRejected(reason))) => {
+                        work.last = None;
+                        return Ok(ResultMsg::Failed(format!(
+                            "Resolution stopped. {reason}. No input sent."
+                        )));
+                    }
+                    Err(ControlError::Desktop(DesktopError::PartialDispatch(reason))) => {
+                        work.last = None;
+                        return Ok(ResultMsg::Failed(format!(
+                            "partial_dispatch. {reason}. Do not repeat input."
+                        )));
+                    }
                     Err(ControlError::Desktop(DesktopError::StaleObservation(_)))
                         if interactive =>
                     {

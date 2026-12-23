@@ -38,6 +38,7 @@ pub(super) fn goal(action: Action) -> Result<MotorGoal, ControlError> {
     };
     let valid = |target: &Target| match target {
         Target::Point(point) => canvas::point(*point),
+        Target::Semantic(d) => d.valid(),
         Target::Query(query) => !query.trim().is_empty(),
         Target::LabeledPoint { query, point } => !query.trim().is_empty() && canvas::point(*point),
     };
@@ -93,7 +94,19 @@ impl Work {
         ) {
             crate::performance::count("Point click");
         }
-        let targets = if self.continuous && needs_continuous_samples(&goal) {
+        let targets = if self.desktop.capture_backend() == Some("Win32") {
+            let point = |target: &Target| match target {
+                Target::Point(p) => Ok((*p, None)),
+                _ => Err(ModelError::Protocol("Missing validated point".into())),
+            };
+            match &goal {
+                MotorGoal::Move { query }
+                | MotorGoal::Locate { query }
+                | MotorGoal::Click { query, .. }
+                | MotorGoal::Scroll { target: query, .. } => vec![point(query)?],
+                MotorGoal::Drag { from, to } => vec![point(from)?, point(to)?],
+            }
+        } else if self.continuous && needs_continuous_samples(&goal) {
             match self.stream_motion(before, &goal).await? {
                 StreamOutcome::Receipt(receipt) => return Ok(receipt),
                 StreamOutcome::Targets(targets) => targets,

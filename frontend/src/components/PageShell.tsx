@@ -67,7 +67,7 @@ export function PageNav({
   children?: ReactNode;
 }) {
   const settings = useSettings();
-  const compact = ["settings", "bookmarks", "downloads", "history", "extensions", "desk-drive"].includes(page);
+  const compact = page !== "agent";
   const [savedCollapsed, toggle] = usePageNavCollapsed();
   const collapsed = compact && savedCollapsed;
   const ToggleIcon = collapsed ? PanelLeftOpen : PanelLeftClose;

@@ -9,6 +9,7 @@ use tauri::AppHandle;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Config {
+    pub targeting: deskdrive::resolver::Settings,
     pub routes: String,
     pub credentials: BTreeMap<String, String>,
     pub microphone: String,
@@ -27,6 +28,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            targeting: Default::default(),
             routes: include_str!("routes.toml").into(),
             credentials: Default::default(),
             microphone: String::new(),
@@ -61,6 +63,7 @@ pub fn read_config<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Config, D::
             }
         }
     }
+    cfg.targeting.automation_ms = cfg.targeting.automation_ms.clamp(50, 1500);
     cfg.scale = cfg.scale.clamp(75, 150);
     cfg.offset = cfg.offset.min(500);
     cfg.focus_border_width = cfg.focus_border_width.clamp(1, 12);
@@ -78,6 +81,7 @@ pub fn read_config<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Config, D::
 }
 impl Config {
     pub fn validate_storage(&self) -> Result<(), String> {
+        self.targeting.validate()?;
         let routes = RoutingConfig::from_toml_str(&self.routes).map_err(|e|e.to_string())?;
         for endpoint in routes.profiles.values().filter_map(|p| p.endpoint.as_ref()).chain([&self.speech_endpoint]) {
             let url = tauri::Url::parse(endpoint).map_err(|_| "Invalid DeskDrive endpoint")?;
@@ -114,6 +118,19 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn targeting_defaults_preserve_routes_and_current_preferences() {
+        let old = read_config(serde_json::json!({"routes":"custom","offset":31})).unwrap();
+        assert_eq!(old.routes, "custom");
+        assert_eq!(old.targeting, deskdrive::resolver::Settings::default());
+        let custom = read_config(serde_json::json!({"routes":"custom","targeting":{
+            "automationMs":700,"ocr":false,"model":"fixture","endpoint":"http://127.0.0.1:8080/v1"
+        }})).unwrap();
+        assert!(!custom.targeting.ocr);
+        assert!(!custom.targeting.allow_remote);
+        assert_eq!(custom.targeting.automation_ms,700);
+        assert_eq!(custom, read_config(serde_json::to_value(&custom).unwrap()).unwrap());
+    }
     #[test]
     fn defaults_parse() {
         RoutingConfig::from_toml_str(&Config::default().routes).unwrap();

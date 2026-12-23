@@ -30,6 +30,7 @@ struct Session {
     view: Mutex<Value>,
     stop: tokio::sync::Notify,
     mic: MicrophoneControl,
+    talk: control::PushToTalk,
     send: futures::channel::mpsc::UnboundedSender<OverlayEvent>,
     config: Config,
 }
@@ -55,6 +56,7 @@ pub fn interrupt() {
     deskdrive::debug::configure(false, 10, 0);
     deskdrive::debug::clear();
     if let Some(s) = SESSION.lock().unwrap().as_ref() {
+        s.talk.abort();
         s.stop.notify_one()
     }
 }
@@ -142,11 +144,23 @@ async fn run(
     audio: Arc<dyn AudioBackend>,
 ) -> Result<(), String> {
     let (routes, models) = s.config.models(app)?;
-    let desktop = Arc::new(deskdrive::desktop::Win32Desktop::new().map_err(err)?);
+    let mut desktop = deskdrive::desktop::Win32Desktop::new().map_err(err)?;
+    let host = app.clone();
+    desktop.tab_snapshot = Some(Arc::new(move |hwnd| {
+        let (label, _) = host
+            .windows()
+            .into_iter()
+            .find(|(_, window)| window.hwnd().is_ok_and(|handle| handle.0 as isize == hwnd))?;
+        let (active, ids) = crate::tabs::strip_state(&host, &label)?;
+        Some(deskdrive::desktop::BrowserTabs { active, ids })
+    }));
+    desktop.push_to_talk = Some(s.talk.clone());
+    let desktop = Arc::new(desktop);
     s.desktop
         .set(desktop.clone())
         .map_err(|_| "Desktop already initialized")?;
     routes.performance.unwrap_or_default().apply();
+    deskdrive::resolver::configure(s.config.targeting.clone());
     let width = if s.config.focus_border {
         s.config.focus_border_width
     } else {
@@ -163,6 +177,7 @@ async fn run(
     let h = control::start_control(
         control::ControlConfig {
             start_paused: true,
+            push_to_talk: Some(s.talk.clone()),
             ..Default::default()
         }
         .without_motion_pause(),
@@ -187,7 +202,12 @@ async fn run(
         if foreground!=0 && foreground!=deskdrive::desktop::BROWSER_HUD.load(Ordering::Acquire){
             s.target.store(foreground,Ordering::Relaxed);
         }
-        s.change(|v|{v["level"]=json!(s.mic.level());v["speaking"]=json!(audio.is_playing())});
+        let recording = s.mic.recording();
+        s.change(|v| {
+            v["recording"] = json!(recording);
+            v["level"] = json!(if recording { s.mic.level() } else { 0 });
+            v["speaking"] = json!(audio.is_playing());
+        });
         let now=s.snapshot();
         if now!=prev{notify(app);prev=now}
         if prev["state"]=="terminated"{break}
@@ -208,6 +228,10 @@ async fn run(
         Ok(SessionEvent::Error(message))=>s.change(|v|{
             v["error"]=if message == deskdrive::desktop::DesktopError::InputLagged.to_string() {
                 json!(message)
+            } else if message.starts_with("Audio capture failed: Recording exceeded") {
+                json!("Recording exceeded five minutes. Hold Space to try again.")
+            } else if message.starts_with("Audio capture failed:") || message.starts_with("Audio unavailable:") {
+                json!("Microphone unavailable. Check the selected device and Windows microphone access, then hold Space to retry.")
             } else {
                 json!("DeskDrive could not finish this request. Check the device, provider and model.")
             };
@@ -221,7 +245,8 @@ async fn run(
 fn start(app: AppHandle) -> Result<Value, String> {
     let config = crate::settings::get(&app).desk_drive;
     config.models(&app)?;
-    let (audio, mic) = audio::interactive_audio();
+    let talk = control::PushToTalk::default();
+    let (audio, mic) = audio::talk_audio(talk.clone());
     mic.select((!config.microphone.is_empty()).then(|| config.microphone.clone()));
     let (send, rx) = futures::channel::mpsc::unbounded();
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -235,11 +260,15 @@ fn start(app: AppHandle) -> Result<Value, String> {
         view: Mutex::new(view.clone()),
         stop: Default::default(),
         mic,
+        talk,
         send,
         config,
     });
     {
         let mut slot = SESSION.lock().unwrap();
+        if mic_test::running() {
+            return Err("Stop the microphone test before starting DeskDrive.".into());
+        }
         if slot.is_some() || crate::automation::agent::desktop_session_active() {
             return Err("Desktop control is already active.".into());
         }
@@ -360,6 +389,29 @@ pub async fn desk_drive(
             return Ok(Value::Null);
         }
         "devices" => return MicrophoneControl::choices().map(|d| json!(d)).map_err(err),
+        "targetingStatus" if settings => {
+            return tauri::async_runtime::spawn_blocking(|| {
+                json!({"automation":deskdrive::resolver::automation_available(),
+                    "ocr":deskdrive::resolver::ocr::available()})
+            })
+            .await
+            .map_err(err);
+        }
+        "benchmarkGrounding" if settings => {
+            if SESSION.lock().unwrap().is_some() {
+                return Err("Stop the active DeskDrive session before testing icons.".into());
+            }
+            let profile: deskdrive::resolver::Settings =
+                serde_json::from_str(&value).map_err(err)?;
+            return Ok(json!(profile.benchmark_icons().await?));
+        }
+        "testGrounding" if settings => {
+            let profile: deskdrive::resolver::Settings =
+                serde_json::from_str(&value).map_err(err)?;
+            profile.validate()?;
+            profile.test().await?;
+            return Ok(Value::Null);
+        }
         "test" if settings => {
             let cfg = crate::settings::get(&app).desk_drive;
             let (routes, bundle) = cfg.models(&app)?;
@@ -412,10 +464,12 @@ pub async fn desk_drive(
     }
     let event = match action.as_str() {
         "stop" => {
+            s.talk.abort();
             s.stop.notify_one();
             return Ok(Value::Null);
         }
         "mute" => {
+            s.talk.mute(value == "true");
             s.mic.muted.store(value == "true", Ordering::Relaxed);
             s.change(|v| v["muted"] = json!(value == "true"));
             return Ok(Value::Null);
@@ -450,6 +504,11 @@ pub async fn desk_drive(
             let desktop = s.desktop.get().ok_or("Desktop unavailable")?;
             return Ok(json!(desktop.capture_sources().map_err(err)?));
         }
+        "previewSource" if hud => {
+            let desktop = s.desktop.get().ok_or("Desktop unavailable")?;
+            desktop.preview_source(&value);
+            return Ok(Value::Null);
+        }
         "source" if hud => {
             let desktop = s.desktop.get().ok_or("Desktop unavailable")?;
             desktop.select_source(&value).map_err(err)?;
@@ -466,6 +525,7 @@ pub async fn desk_drive(
             return Ok(Value::Null);
         }
         "mic" => {
+            s.talk.abort();
             s.mic.select((!value.is_empty()).then(|| value.clone()));
             s.change(|v| v["microphone"] = json!(value));
             return Ok(Value::Null);

@@ -46,6 +46,9 @@ pub(super) trait Driver: Clone + Send + Sync + 'static {
     fn capture_backend(&self) -> Option<&'static str> {
         None
     }
+    fn host_tabs(&self, _window: &WindowInfo) -> Option<super::BrowserTabs> {
+        None
+    }
     fn record(&self, _primitive: Primitive) {}
 }
 
@@ -125,7 +128,20 @@ impl DesktopCore {
 
     fn resolve(&self, id: u64, monitors: &[MonitorInfo]) -> Result<Rect, DesktopError> {
         let mut history = self.history.lock().unwrap();
+        let changed = history
+            .iter()
+            .any(|o| o.observation_id == id && o.monitors != monitors);
         history.retain(|o| o.monitors == monitors);
+        if !history.iter().any(|o| o.observation_id == id) {
+            crate::debug::event(
+                "Stale",
+                if changed {
+                    "monitor_changed"
+                } else {
+                    "observation_expired"
+                },
+            );
+        }
         history
             .iter()
             .find(|o| o.observation_id == id)
@@ -320,7 +336,7 @@ fn observe(driver: &impl Driver, request: CaptureRequest) -> Result<Observation,
 
 // Compare a small physical-pixel patch, ignoring unrelated animation elsewhere.
 // Clip at the capture edge, including windows on negative-origin monitors.
-fn click_patch(bounds: Rect, (x, y): (i32, i32)) -> Rect {
+pub(crate) fn click_patch(bounds: Rect, (x, y): (i32, i32)) -> Rect {
     let left = x.abs_diff(bounds.x).min(12);
     let top = y.abs_diff(bounds.y).min(12);
     Rect {
@@ -358,6 +374,7 @@ struct Action<'a, D: Driver> {
     token: CancellationToken,
     interrupted: CancellationToken,
     armed: bool,
+    dispatched: std::sync::atomic::AtomicBool,
 }
 
 impl<D: Driver> Drop for Action<'_, D> {
@@ -379,36 +396,66 @@ impl<D: Driver> Action<'_, D> {
 
     fn set(&self, input: Held, pressed: bool) -> Result<(), DesktopError> {
         let mut held = self.driver.core().held.lock().unwrap();
+        let button = matches!(input, Held::Button(_));
         self.check()?;
         if pressed {
             if held.contains(&input) {
                 return Err(DesktopError::InvalidInput(format!("duplicate {input:?}")));
             }
+            self.dispatched
+                .store(true, std::sync::atomic::Ordering::Relaxed);
             input.send(self.driver, true)?;
+            if button {
+                crate::debug::event("Input dispatch", "Mouse down delivered");
+            }
             held.push(input);
         } else {
             input.send(self.driver, false)?;
+            if button {
+                crate::debug::event("Input dispatch", "Mouse up delivered");
+            }
             held.retain(|v| v != &input);
         }
         Ok(())
     }
 
+    fn reject(&self, id: u64, reason: &'static str) -> DesktopError {
+        crate::debug::event("Stale", reason);
+        if self.driver.capture_backend() == Some("Win32") {
+            DesktopError::TargetRejected(reason)
+        } else {
+            DesktopError::StaleObservation(id)
+        }
+    }
+
     fn check_focus(&self, id: u64) -> Result<(), DesktopError> {
         if !self.driver.target_current() {
-            return Err(DesktopError::StaleObservation(id));
+            return Err(self.reject(id, "focus_changed"));
         }
-        if crate::performance::current().is_some() {
+        if crate::performance::current().is_some() || self.driver.capture_backend() == Some("Win32")
+        {
             let current = self.driver.active_window()?;
-            if !self
-                .driver
-                .core()
-                .history
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|o| o.observation_id == id && o.active_window == current)
+            let history = self.driver.core().history.lock().unwrap();
+            let Some(o) = history.iter().find(|o| o.observation_id == id) else {
+                return Err(self.reject(id, "observation_expired"));
+            };
+            if o.source != self.driver.capture_source()
+                && !(o.source == CaptureSource::Monitor
+                    && self.driver.capture_source() == CaptureSource::Desktop)
             {
-                return Err(DesktopError::StaleObservation(id));
+                return Err(self.reject(id, "capture_changed"));
+            }
+            match (&o.active_window, &current) {
+                (Some(a), Some(b)) if a.id != b.id => return Err(self.reject(id, "focus_changed")),
+                (Some(a), Some(b)) if a.app != b.app => {
+                    return Err(self.reject(id, "window_changed"));
+                }
+                (Some(a), Some(b)) if a.bounds != b.bounds => {
+                    return Err(self.reject(id, "window_moved"));
+                }
+                (Some(_), Some(_)) => (),
+                (None, None) if self.driver.capture_backend() != Some("Win32") => (),
+                _ => return Err(self.reject(id, "focus_changed")),
             }
         }
         Ok(())
@@ -420,6 +467,8 @@ impl<D: Driver> Action<'_, D> {
 
     fn motion(&self, point: (i32, i32)) -> Result<(), DesktopError> {
         self.check()?;
+        self.dispatched
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         self.driver.move_to(point.0, point.1)?;
         if crate::debug::enabled() {
             crate::debug::motion(
@@ -577,7 +626,7 @@ impl<D: Driver> Action<'_, D> {
                     crate::debug::time("Click validation", start.elapsed());
                     if !patch_matches(&frame, bounds, patch, &fresh) {
                         crate::performance::count("Target changed");
-                        return Err(DesktopError::StaleObservation(id));
+                        return Err(self.reject(id, "target_changed"));
                     }
                     self.check_focus(id)?;
                 }
@@ -592,10 +641,16 @@ impl<D: Driver> Action<'_, D> {
                         self.resolve_current(id)?;
                     }
                     self.check_focus(id)?;
-                    if validate && self.driver.pointer()?.map(|p| (p.0, p.1)) != Some(target) {
+                    self.resolve_current(id)?;
+                    if D::CHECK_CLICK && self.driver.pointer()?.map(|p| (p.0, p.1)) != Some(target)
+                    {
                         crate::performance::count("Cursor mismatch");
-                        return Err(DesktopError::StaleObservation(id));
+                        return Err(self.reject(id, "pointer_mismatch"));
                     }
+                    crate::debug::event(
+                        "Validation",
+                        "Foreground, capture and pointer checked before mouse down",
+                    );
                     self.driver.click_count(i);
                     self.set(Held::Button(*button), true)?;
                     self.set(Held::Button(*button), false)?;
@@ -606,6 +661,11 @@ impl<D: Driver> Action<'_, D> {
                 let from = destination(*from)?;
                 let to = destination(*to)?;
                 self.motion(from)?;
+                self.check_focus(id)?;
+                self.resolve_current(id)?;
+                if D::CHECK_CLICK && self.driver.pointer()?.map(|p| (p.0, p.1)) != Some(from) {
+                    return Err(self.reject(id, "pointer_mismatch"));
+                }
                 self.set(Held::Button(*button), true)?;
                 self.travel(id, from, to, &monitors).await?;
                 self.set(Held::Button(*button), false)?;
@@ -622,6 +682,9 @@ impl<D: Driver> Action<'_, D> {
                         self.resolve_current(id)?;
                     }
                     self.check()?;
+                    self.check_focus(id)?;
+                    self.dispatched
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
                     self.driver.wheel(delta.signum())?;
                     self.driver.core().wheel(delta.signum());
                 }
@@ -639,6 +702,8 @@ impl<D: Driver> Action<'_, D> {
                 }
             }
             Primitive::Text(text) => {
+                self.dispatched
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
                 tokio::select! {
                     biased;
                     _ = self.token.cancelled() => return Err(DesktopError::Cancelled),
@@ -677,6 +742,7 @@ impl<D: Driver> DesktopBackend for D {
                 token,
                 interrupted,
                 armed: true,
+                dispatched: std::sync::atomic::AtomicBool::new(false),
             };
             let result = action.run(observation_id, &primitive).await;
             action.armed = false;
@@ -685,6 +751,12 @@ impl<D: Driver> DesktopBackend for D {
                     crate::debug::event("Stale", &e.to_string());
                 }
                 core.release(self)?;
+                if self.capture_backend() == Some("Win32")
+                    && action.dispatched.load(std::sync::atomic::Ordering::Relaxed)
+                {
+                    crate::debug::event("Input dispatch", "partial_dispatch");
+                    return Err(DesktopError::PartialDispatch(e.to_string()));
+                }
                 return Err(e);
             }
             self.record(primitive);
@@ -713,5 +785,8 @@ impl<D: Driver> DesktopBackend for D {
 
     fn capture_backend(&self) -> Option<&'static str> {
         Driver::capture_backend(self)
+    }
+    fn browser_tabs(&self, window: &WindowInfo) -> Option<super::BrowserTabs> {
+        self.host_tabs(window)
     }
 }

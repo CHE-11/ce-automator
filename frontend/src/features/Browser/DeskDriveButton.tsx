@@ -10,14 +10,13 @@ export function DeskDriveButton({ current }: { current: boolean }) {
   const [openError, setOpenError] = useState("");
   const Icon = s.state==="starting" ? LoaderCircle : s.speaking ? AudioLines : Monitor;
   const opening = useRef(false);
-  const label = s.id ? "Open DeskDrive settings" : "Launch DeskDrive and open settings";
+  const label = "Open DeskDrive settings";
   async function open() {
     if (opening.current) return;
     opening.current = true;
     try {
       setOpenError("");
       await deskDrive("settings");
-      if (!(await deskDrive("status")).id) await deskDrive("start");
     } catch (reason) {
       setOpenError(String(reason));
     } finally {

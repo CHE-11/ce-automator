@@ -15,6 +15,8 @@ mod instant;
 mod motion;
 mod native;
 mod owner;
+mod talk;
+pub use talk::PushToTalk;
 mod sequence;
 mod work;
 
@@ -186,6 +188,7 @@ pub struct ControlStatus {
 
 #[derive(Clone, Debug)]
 pub struct ControlConfig {
+    pub push_to_talk: Option<PushToTalk>,
     /// Present a paused session without opening a microphone stream on startup.
     pub start_paused: bool,
     pub deadband_px: f64,
@@ -206,6 +209,7 @@ impl ControlConfig {
 impl Default for ControlConfig {
     fn default() -> Self {
         Self {
+            push_to_talk: None,
             start_paused: false,
             deadband_px: 6.,
             double_escape_window: Duration::from_millis(400),

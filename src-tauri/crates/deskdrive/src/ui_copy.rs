@@ -17,6 +17,10 @@ pub const FMT_AUTO_CANCEL: &str = "Auto-cancels in {}s";
 pub const ERR_MISSING_ENV: &str = "Missing environment variable {} for profile '{}'. Set it in your shell or ~/.config/deskdrive/env.";
 pub const ERR_DRIFT_CANCELLED: &str =
     "Screen changed before confirmation. Action cancelled for safety.";
+pub const ERR_CLICK_CONTEXT: &str =
+    "Window or display layout changed before the click. No click sent.";
+pub const ERR_CLICK_TARGET: &str =
+    "The area around the click target changed. No click sent.";
 pub const ERR_MCP_BLOCKED: &str = "Action rejected: session is currently {}.";
 pub const PHASE_THINKING: &str = "Thinking...";
 pub const PHASE_LOCATING: &str = "Locating...";

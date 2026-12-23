@@ -155,6 +155,8 @@ pub enum SpeechEvent {
 
 #[derive(Clone, Debug)]
 pub enum BrainInput {
+    /// End a single push-to-talk utterance without closing the tool channel.
+    AudioEnd,
     Text(String),
     Audio(Pcm),
     Observation {
@@ -186,6 +188,7 @@ pub enum BrainEvent {
 pub enum Target {
     Point(NormPoint),
     Query(String),
+    Semantic(Box<crate::resolver::Description>),
     /// Keep both inputs through review. Control resolves them before motor dispatch.
     LabeledPoint {
         query: String,

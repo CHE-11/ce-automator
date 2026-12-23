@@ -154,6 +154,18 @@ pub(super) fn classify(update: &Update, review_id: u64, timeout: Duration) -> Ga
         Update::Ready(Action::Text(text)) => shell(text),
         Update::Ready(
             Action::Click {
+                target: Target::Semantic(d),
+                ..
+            }
+            | Action::Drag {
+                to: Target::Semantic(d),
+                ..
+            },
+        ) => {
+            destructive(&d.label) || destructive(&d.description) || destructive(&d.expected_effect)
+        }
+        Update::Ready(
+            Action::Click {
                 target: Target::Query(label) | Target::LabeledPoint { query: label, .. },
                 ..
             }
@@ -188,6 +200,16 @@ pub(super) fn summary(update: &Update) -> String {
     let detail = match update {
         Update::Ready(Action::Key { chord }) => chord.join("+"),
         Update::Ready(Action::Text(text)) => format!("Type {text}"),
+        Update::Ready(
+            Action::Click {
+                target: Target::Semantic(d),
+                ..
+            }
+            | Action::Drag {
+                to: Target::Semantic(d),
+                ..
+            },
+        ) => format!("{} {} {}", d.label, d.description, d.region),
         Update::Ready(Action::Click {
             target: Target::Query(label) | Target::LabeledPoint { query: label, .. },
             ..
@@ -205,16 +227,62 @@ pub(super) fn summary(update: &Update) -> String {
     detail.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+const MAX_CHANNEL_DRIFT: u8 = 8;
+
+pub(super) fn same_context(before: &Observation, after: &Observation) -> bool {
+    before.source == after.source
+        && before.bounds == after.bounds
+        && before.monitors == after.monitors
+        && before
+            .active_window
+            .as_ref()
+            .map(|w| (&w.id, &w.app, w.bounds))
+            == after
+                .active_window
+                .as_ref()
+                .map(|w| (&w.id, &w.app, w.bounds))
+        && before.frame.dimensions() == after.frame.dimensions()
+}
+
+// A delayed, standalone point click can tolerate animation elsewhere. Compare
+// the same neighborhood as the driver, here in captured image coordinates.
+// The driver still checks the live target again immediately before dispatch.
+pub(super) fn recheck_click(before: &Observation, after: &Observation, point: NormPoint) -> Gate {
+    if !same_context(before, after) {
+        return Gate::Block(crate::ui_copy::ERR_CLICK_CONTEXT.into());
+    }
+    if before.active_window.is_none() {
+        return recheck(before, after);
+    }
+    let (width, height) = before.frame.dimensions();
+    let frame = Rect {
+        x: 0,
+        y: 0,
+        width,
+        height,
+    };
+    let Ok(pixel) = point.to_pixel(frame) else {
+        return Gate::Block("Invalid click coordinates".into());
+    };
+    let patch = crate::desktop::click_patch(frame, pixel);
+    let (x, y) = (patch.x as u32, patch.y as u32);
+    for py in y..y + patch.height {
+        for px in x..x + patch.width {
+            let old = before.frame.get_pixel(px, py);
+            let new = after.frame.get_pixel(px, py);
+            if (0..4).any(|c| old[c].abs_diff(new[c]) > MAX_CHANNEL_DRIFT) {
+                return Gate::Block(crate::ui_copy::ERR_CLICK_TARGET.into());
+            }
+        }
+    }
+    Gate::Allow
+}
+
 // The frozen observation has no element identity. Require the same focus,
 // display layout and image, allowing only small per-channel capture noise.
 // The human pointer can move independently of the target during confirmation.
 pub(super) fn recheck(before: &Observation, after: &Observation) -> Gate {
-    const MAX_CHANNEL_DRIFT: u8 = 8;
-    if before.source != after.source
-        || before.bounds != after.bounds
-        || before.monitors != after.monitors
-        || before.active_window != after.active_window
-        || before.frame.dimensions() != after.frame.dimensions()
+    if !same_context(before, after)
         || (before.frame != after.frame
             && before
                 .frame

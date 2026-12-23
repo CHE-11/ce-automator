@@ -16,6 +16,7 @@ pub(super) struct Destination {
     pub command_id: Option<String>,
     pub command_reply: Option<Reply<()>>,
     pub queued: Duration,
+    pub inspect: bool,
 }
 
 impl From<Reply<ResultMsg>> for Destination {
@@ -397,13 +398,18 @@ impl Owner {
 
     pub(super) fn open_brain(&mut self, prompt: BrainInput) {
         let (input, mut rx) = mpsc::channel(128);
-        let responding = !matches!(prompt, BrainInput::Audio(_));
+        let held_audio =
+            self.config.push_to_talk.is_some() && matches!(prompt, BrainInput::Audio(_));
+        let responding = held_audio || !matches!(prompt, BrainInput::Audio(_));
         let _ = input.try_send(prompt);
         if let Some(observation) = self.last.clone() {
             let _ = input.try_send(BrainInput::Observation {
                 observation,
                 scene_revision: self.status.scene_revision,
             });
+        }
+        if held_audio {
+            let _ = input.try_send(BrainInput::AudioEnd);
         }
         let ctx = self.stream_context();
         let cancel = ctx.cancellation_token.clone().drop_guard();
@@ -553,6 +559,8 @@ impl Owner {
                             Verdict::Contradicted { .. } => "contradicted",
                             Verdict::Uncertain { .. } => "uncertain",
                         },
+                        Ok(ResultMsg::Executed { .. }) if reply.inspect =>
+                            "inspected, no desktop input",
                         Ok(ResultMsg::Executed { .. }) => "executed, awaiting verification",
                     }
                 ),
@@ -742,6 +750,9 @@ impl Owner {
                 }
             }
             BrainEvent::LiveTranscript { text, finished } => {
+                if self.status.state == Running && !text.trim().is_empty() {
+                    self.hud_command = Some(Arc::from(text.as_str()));
+                }
                 if self.status.state != Running || self.speech.is_none() {
                     return;
                 }
@@ -772,6 +783,7 @@ impl Owner {
                             | Action::Scroll { target, .. },
                         ) => match target {
                             Target::Point(_) => "normalized point",
+                            Target::Semantic(_) => "semantic control",
                             Target::Query(_) => "named control",
                             Target::LabeledPoint { .. } => "label and point",
                         },
@@ -781,15 +793,32 @@ impl Owner {
                         Update::SemanticAction { .. } => "native action",
                         _ => "desktop tool",
                     };
-                    let age = self
-                        .last
-                        .as_ref()
-                        .map(|o| o.captured_at.elapsed().as_millis());
+                    let current = self.last.as_ref().map_or_else(
+                        || "no current frame".to_owned(),
+                        |o| {
+                            format!(
+                                "current frame {} · age {} ms",
+                                o.observation_id,
+                                o.captured_at.elapsed().as_millis()
+                            )
+                        },
+                    );
+                    let source = envelope.observation_id.map_or_else(
+                        || "no source frame".to_owned(),
+                        |id| format!("source frame {id}"),
+                    );
+                    let point = match &update {
+                        Update::Ready(Action::Click {
+                            target: Target::Point(p) | Target::LabeledPoint { point: p, .. },
+                            ..
+                        }) => format!(" ({:.4}, {:.4})", p.x, p.y),
+                        _ => String::new(),
+                    };
                     crate::debug::event(
                         "Tool",
                         &format!(
-                            "{} · {method} · frame {:?} · age {age:?} ms",
-                            envelope.command_id, envelope.observation_id
+                            "{} · {method}{point} · {source} · {current}",
+                            envelope.command_id
                         ),
                     );
                 }
@@ -954,6 +983,9 @@ impl Owner {
 
 impl Owner {
     pub(in crate::control) fn listen(&mut self) {
+        if self.config.push_to_talk.is_some() {
+            return;
+        }
         let Some(audio) = self.audio.clone() else {
             return;
         };
@@ -1013,7 +1045,19 @@ impl Owner {
         if self.status.state == Running {
             self.interrupt_speech().await;
         }
-        if self.status.state != Listening {
+        if self.config.push_to_talk.is_some() && self.status.state == Ready {
+            match command {
+                Voice::Stop => {
+                    let _ = self.interrupt(Terminated).await;
+                    return;
+                }
+                Voice::Pause => {
+                    let _ = self.interrupt(Paused).await;
+                    return;
+                }
+                _ => {}
+            }
+        } else if self.status.state != Listening {
             return;
         }
         let feedback = match command {

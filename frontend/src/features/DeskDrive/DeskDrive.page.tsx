@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Activity, AudioLines, Braces, Bug, Cpu, KeyRound, Monitor, Volume2 } from "lucide-react";
+import { Crosshair, Activity, AudioLines, Braces, Bug, Cpu, KeyRound, Monitor, Volume2 } from "lucide-react";
+import { TargetingSettings } from "./TargetingSettings";
 import { DeskDriveDebug } from "./DeskDriveDebug";
 import type { DeskDriveConfig } from "@type/browser";
 import { deskDrive, getSettings, saveSettings } from "@/lib/browser-client";
@@ -17,6 +18,7 @@ import { DeskDriveCredentials } from "./DeskDriveCredentials";
 const panels = [
   ["Voice", AudioLines, "Choose how DeskDrive hears your commands."],
   ["Performance", Activity, "Adjust speech detection, desktop capture and action timing."],
+  ["Targeting", Crosshair, "Find controls by accessible name, visible text or icon."],
   ["Models", Cpu, "Route requests to the right model for each task."],
   ["Speech output", Volume2, "Choose how DeskDrive reads replies aloud."],
   ["Appearance", Monitor, "Customize the floating controls and focus border."],
@@ -90,6 +92,7 @@ function Preferences({ saved }: { saved: DeskDriveConfig }) {
      </header>
      <fieldset id="desk-drive-fields" disabled={saving} className={cn("grid min-w-0 gap-5",
        name !== "Performance" && name !== "Models" && "rounded-xl border border-zinc-800 bg-zinc-900/60 p-5")}>
+      {name==="Targeting" && <TargetingSettings profile={draft.targeting} change={targeting=>update({targeting})} />}
       {name==="Debug" && <DeskDriveDebug />}
       {name==="Voice" && <>
        <p id="desk-drive-memory" className="text-sm text-zinc-400">DeskDrive keeps up to 20 recent exchanges in memory and shares relevant turns with the selected model. Pause keeps your place. Clear conversation in the HUD pauses DeskDrive and forgets the conversation. Stop ends the session and clears its memory.</p>
@@ -137,7 +140,8 @@ function Preferences({ saved }: { saved: DeskDriveConfig }) {
    <label id="desk-drive-scale-label">HUD scale {draft.scale}% <input id="desk-drive-scale" type="range" min="75" max="150" value={draft.scale} onChange={e=>update({scale:+e.target.value})}/></label>
    <label id="desk-drive-offset-label">Distance from edge {draft.offset}px <input id="desk-drive-offset" type="range" min="0" max="500" value={draft.offset} onChange={e=>update({offset:+e.target.value})}/></label>
    <DeskDriveSwitch id="desk-drive-bottom" label="Place at bottom" checked={draft.bottom} onChange={bottom=>update({bottom})} />
-   <div id="desk-drive-preview" className="mx-auto rounded-xl border border-zinc-700 bg-zinc-950 px-4 py-2 text-emerald-400" style={{fontSize:draft.scale*0.14}}>● Listening　 ▂▅▇▃▆▂　　 Pause　 Stop</div>
+   <div id="desk-drive-preview" className="mx-auto rounded-xl border border-zinc-700 bg-zinc-950 px-4 py-2 text-emerald-400" style={{fontSize:draft.scale*0.14}}>● Hold Space to talk　　 Pause　 Stop</div>
+   <p id="desk-drive-talk-help" className="text-sm text-zinc-400">During play, Space interrupts the current reply and cancels pending actions across all apps. Hold Space to record and release to send. Pause to type spaces in other apps. The DeskDrive command field always accepts spaces.</p>
    <div id="desk-drive-focus" className="space-y-4 border-t border-white/10 pt-5">
      <DeskDriveSwitch id="desk-drive-focus-border" label="Focus border" checked={draft.focusBorder} onChange={focusBorder=>update({focusBorder})}/>
      <p id="desk-drive-focus-help" className="text-sm text-zinc-400">Outline the screen or window selected in the HUD.</p>

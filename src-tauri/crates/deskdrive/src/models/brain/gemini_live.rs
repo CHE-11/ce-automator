@@ -112,7 +112,10 @@ impl Live {
             })];
             instructions.push(json!({"text":self.context.view.guidance()}));
             instructions.push(json!({"text":
-                "Keep the full current request through tool calls. Use exactly one target field, query for a unique visible control label when available or point for an unambiguous location. Measure x and y independently from the top left to bottom right. Never guess. After a rejected target, use fresh images to correct it. Check focus in the intended editor before typing. For a new paragraph, verify the insertion point at the end of the intended document, preserve existing text, insert the required paragraph break once, then enter the exact dictation once. Separate clicks from subsequent keyboard input. Unverified dispatch is not proof of success. Never retry uncertain input blindly. Verify outcomes before reporting success. Briefly say what completed or what blocked you. Ask for clarification if ambiguous."
+                "In a focused browser use Ctrl+T for new tabs or Ctrl+L for the address bar unless a physical click was requested. For the + button use label New tab and role button. For Steps Recorder or Styles use the exact label and role tab. Describe icons and preserve regions and relationships. Report completion only after a verified result."
+            }));
+            instructions.push(json!({"text":
+                "Keep the full current request through tool calls. Do not guess coordinates. If resolution fails, ask the user to identify the control. For a file tab use only its visible filename and role tab, without selectors or paths. Verify tab selection before targeting document content. Use role editor text and the complete literal line for headings. Never edit after a failed click or without verifying the intended editor, caret and selection. For a new paragraph, verify the insertion point at the end of the intended document, preserve existing text, insert the required paragraph break once, then enter the exact dictation once. Separate clicks from subsequent keyboard input. Unverified dispatch is not proof of success. Never retry uncertain input blindly. Verify outcomes before reporting success. Briefly say what completed or what blocked you. Ask for clarification if ambiguous."
             }));
             setup["systemInstruction"] = json!({"parts":instructions});
         }
@@ -277,13 +280,13 @@ impl Live {
                 && session.deferred_tools.is_empty()
                 && session.inspection.is_none()
             {
-                if session.audio {
+                if session.audio == AudioState::Streaming {
                     send(
                         &mut socket,
                         json!({"realtimeInput":{"audioStreamEnd":true}}),
                     )
                     .await?;
-                    session.audio = false;
+                    session.audio = AudioState::Ended;
                 }
                 if !session.awaiting_turn {
                     let _ = socket.close(None).await;
@@ -484,10 +487,23 @@ struct Inspection {
     deadline: Instant,
 }
 
+#[derive(Default, PartialEq)]
+enum AudioState {
+    #[default]
+    Idle,
+    Streaming,
+    Ended,
+}
+
 #[derive(Default)]
 struct Session {
     managed: bool,
     exhausted: bool,
+    failure_notice: Option<&'static str>,
+    notice_sent: bool,
+    editor_click: Option<String>,
+    tab_correction: bool,
+    correction_used: bool,
     needs_click: bool,
     recovery: Option<(String, String)>,
     retries: u8,
@@ -501,7 +517,7 @@ struct Session {
     checkpoint: Option<LiveCheckpoint>,
     previous: Option<crate::desktop::Observation>,
     encoder: std::sync::Arc<media::Encoder>,
-    audio: bool,
+    audio: AudioState,
     encoding: FuturesUnordered<BoxFuture<'static, EncodedFrame>>,
     awaiting_turn: bool,
     latest: Option<(crate::desktop::Observation, u64)>,
@@ -606,8 +622,13 @@ impl Session {
             self.rotation = Some(cycle);
         }
         let encoder = self.encoder.clone();
-        self.encoding
-            .push(async move { (scene, encoder.encode(frame, 1024, display).await) }.boxed());
+        self.encoding.push(
+            async move {
+                let encoded = encoder.encode(frame, 1024, display).await;
+                (scene, encoded)
+            }
+            .boxed(),
+        );
     }
 
     fn queue_observation(&mut self, observation: crate::desktop::Observation, revision: u64) {
@@ -766,15 +787,28 @@ impl Session {
         let value = match item {
             BrainInput::Observation { .. } => unreachable!("observations use the video encoder"),
             BrainInput::Text(text) => {
+                if !text.trim().is_empty() && self.pending.is_empty() {
+                    self.correction_used = false;
+                    self.tab_correction = false;
+                    self.failure_notice = None;
+                    if self.exhausted {
+                        self.exhausted = false;
+                        self.retries = 0;
+                    }
+                }
                 self.heard_user |= !text.trim().is_empty();
                 json!({"realtimeInput":{"text":text}})
+            }
+            BrainInput::AudioEnd => {
+                self.audio = AudioState::Ended;
+                json!({"realtimeInput":{"audioStreamEnd":true}})
             }
             BrainInput::Audio(pcm) => {
                 if pcm.is_empty() || !self.echo.microphone(&pcm) {
                     return Ok(());
                 }
                 crate::debug::audio("Voice", &pcm, 16000);
-                self.audio = true;
+                self.audio = AudioState::Streaming;
                 let bytes: Vec<_> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
                 json!({"realtimeInput":{"audio":{"mimeType":"audio/pcm;rate=16000","data":STANDARD.encode(bytes)}}})
             }
@@ -798,7 +832,11 @@ impl Session {
                         "view":self.scene.view.guidance(),"availableMonitors":self.scene.available(),
                         "next":if refreshed {"Correct the target using the new view. Continue the original request only if unambiguous."} else {"Stop and explain that the view could not be refreshed."}})
                 } else if self.managed {
-                    self.action_response(&name, result)
+                    let editor = self.editor_click.as_ref() == Some(&command_id);
+                    if editor {
+                        self.editor_click = None;
+                    }
+                    self.action_response_for(&name, result, editor)
                 } else {
                     json!({"result":media::tool_result(result)})
                 };
@@ -812,16 +850,47 @@ impl Session {
         Ok(())
     }
 
+    #[cfg(test)]
     fn action_response(&mut self, name: &str, result: ResultMsg) -> Value {
+        self.action_response_for(name, result, false)
+    }
+
+    fn accept_correction(&mut self, calls: &[Value]) -> bool {
+        if !std::mem::take(&mut self.tab_correction) {
+            return true;
+        }
+        let [call] = calls else { return false };
+        let args = &call["args"];
+        call["name"] == "click"
+            && args["target"]["role"] == "tab"
+            && args["target"]["label"]
+                .as_str()
+                .is_some_and(|s| !s.trim().is_empty())
+            && args.get("button").is_none_or(|b| b == "left")
+            && args.get("count").is_none_or(|n| n == 1)
+    }
+
+    fn action_response_for(&mut self, name: &str, result: ResultMsg, editor: bool) -> Value {
         use crate::models::Verdict;
         let (category, executed, next) = match &result {
+            ResultMsg::Nack { reason, .. } if name == "click" && reason == "Stale observation" => (
+                "target",
+                Some(false),
+                "The click used an older frame. Locate the requested control in the latest image. Only click if unambiguous.",
+            ),
             ResultMsg::Nack { .. } => (
                 "rejected",
                 Some(false),
                 "Check the current scene. Do not repeat a blocked action.",
             ),
+            ResultMsg::Failed(reason) if reason.starts_with("Resolution stopped") => (
+                "unresolved",
+                Some(false),
+                "Stop and ask which control or landmark to use. No input was sent.",
+            ),
             ResultMsg::Failed(reason)
-                if reason.contains("Target not found")
+                if reason == crate::ui_copy::ERR_CLICK_TARGET
+                    || reason.contains("Target not found")
                     || reason.contains("Targeting service")
                     || reason.contains("both click targets") =>
             {
@@ -832,9 +901,17 @@ impl Session {
                 )
             }
             ResultMsg::Failed(reason)
-                if reason.contains("No text sent")
-                    || reason.contains("Destination changed")
+                if reason == crate::ui_copy::ERR_CLICK_CONTEXT
                     || reason == crate::ui_copy::ERR_DRIFT_CANCELLED =>
+            {
+                (
+                    "scene",
+                    Some(false),
+                    "The view changed. Check the intended window and target in the new image. Ask if unclear.",
+                )
+            }
+            ResultMsg::Failed(reason)
+                if reason.contains("No text sent") || reason.contains("Destination changed") =>
             {
                 (
                     "focus",
@@ -857,12 +934,42 @@ impl Session {
                 Some(true),
                 "Continue only unfinished steps of the current request.",
             ),
+            ResultMsg::Executed { .. } if name == "inspect" => (
+                "inspected",
+                Some(true),
+                "Inspection complete. No desktop input was sent. Use the returned view to answer or request the intended control now. For a visible field send its label, role text field and region. If unclear, ask instead of repeating inspect.",
+            ),
             ResultMsg::Executed { .. } => (
                 "dispatched",
                 Some(true),
                 "Check the latest image before reporting success. Do not repeat input.",
             ),
         };
+        // Only the resolver's explicit no-match result guarantees no dispatch.
+        // Permit a different prerequisite action once, never a repeat of the miss.
+        let correction = self.managed
+            && !self.correction_used
+            && editor
+            && name == "click"
+            && self.pending.is_empty()
+            && self.retries == 0
+            && !self.exhausted
+            && matches!(&result,ResultMsg::Failed(reason) if *reason == format!("Resolution stopped. {}",crate::resolver::Failure::Unresolved.message()));
+        let next = if correction {
+            self.tab_correction = true;
+            self.correction_used = true;
+            self.retries += 1;
+            "No input sent. If the requested file tab still needs selecting, click only its visible label with role tab once. Otherwise ask which editor line to use."
+        } else {
+            next
+        };
+        if self.managed
+            && !correction
+            && (matches!(category, "unresolved" | "uncertain" | "incomplete")
+                || category == "dispatched" && name == "click")
+        {
+            self.exhausted = true;
+        }
         if name == "click" {
             self.needs_click = category != "verified";
             if !self.needs_click && self.retries > 0 {
@@ -870,7 +977,7 @@ impl Session {
                 self.retries = 0;
             }
         }
-        if matches!(category, "target" | "focus" | "rejected") {
+        if matches!(category, "target" | "scene" | "focus" | "rejected") {
             if self.retries >= 2 {
                 self.exhausted = true;
                 crate::performance::count("Recovery exhausted");
@@ -878,6 +985,19 @@ impl Session {
                 self.retries += 1;
                 crate::performance::count("Target refresh");
             }
+        }
+        if self.managed && !self.exhausted && category == "verified" {
+            self.failure_notice = None;
+        } else if self.managed
+            && (self.exhausted || executed == Some(false))
+            && self.failure_notice.is_none()
+        {
+            self.notice_sent = false;
+            self.failure_notice = Some(if executed == Some(false) {
+                "That action was blocked before input. Which control or nearby label should I use?"
+            } else {
+                "I couldn't verify the result. Check the current state before trying again."
+            });
         }
         crate::debug::event(
             "Recovery",
@@ -896,6 +1016,18 @@ impl Session {
         }
         if self.transcript.len() + part.len() > 16_384 {
             return Err(ModelError::Protocol("Voice transcript too long".into()));
+        }
+        if !part.trim().is_empty()
+            && self.pending.is_empty()
+            && (self.exhausted || self.tab_correction || self.failure_notice.is_some())
+        {
+            self.tab_correction = false;
+            self.exhausted = false;
+            self.failure_notice = None;
+            self.retries = 0;
+        }
+        if !part.trim().is_empty() && self.pending.is_empty() && self.transcript.is_empty() {
+            self.correction_used = false;
         }
         self.heard_user |= !part.trim().is_empty();
         if !self.transcript.is_empty() && part.starts_with(&self.transcript) {
@@ -945,10 +1077,15 @@ impl Session {
                 && self.speech_end.is_none()
             {
                 self.speech_end = Some(Instant::now());
-                if self
-                    .scene
-                    .captured_at
-                    .is_none_or(|at| at.elapsed() >= Duration::from_millis(1500))
+                // Only continuous audio needs a new view at speech end. For
+                // push-to-talk, AudioEnd follows a release-time capture. A
+                // second capture here invalidates clicks before its video
+                // slot is available. Delayed actions still recheck on dispatch.
+                if self.audio != AudioState::Ended
+                    && self
+                        .scene
+                        .captured_at
+                        .is_none_or(|at| at.elapsed() >= Duration::from_millis(1500))
                     && self.pending.is_empty()
                     && !self.interrupted
                 {
@@ -956,8 +1093,8 @@ impl Session {
                 }
             }
             if value.get("toolCall").is_some()
-                || content.get("modelTurn").is_some()
-                || content.get("outputTranscription").is_some()
+                || (content.get("modelTurn").is_some()
+                    || content.get("outputTranscription").is_some())
             {
                 self.awaiting_answer = false;
                 self.answer_deadline = None;
@@ -1001,17 +1138,31 @@ impl Session {
         socket: &mut Socket,
         call: &Value,
     ) -> Result<(), ModelError> {
-        if self.exhausted {
-            return Err(ModelError::Protocol(
-                "Target could not be verified after two refreshes.".into(),
-            ));
-        }
         let calls = call["functionCalls"]
             .as_array()
             .filter(|calls| !calls.is_empty())
             .ok_or_else(|| {
                 ModelError::Protocol("Expected a nonempty functionCalls array".into())
             })?;
+        if !self.accept_correction(calls) {
+            self.exhausted = true;
+            self.notice_sent = false;
+            self.failure_notice = Some("I couldn't locate that line. Which file tab should I use?");
+        }
+        if self.exhausted {
+            let responses:Vec<_>=calls.iter().map(|c|json!({"id":c["id"],"name":c["name"],"response":{
+                "executed":false,"category":"clarification","next":"Stop. Ask the user which control to use. Do not repeat previous input."
+            }})).collect();
+            events
+                .emit(BrainEvent::Activity("Waiting for clarification"))
+                .await?;
+            send(
+                socket,
+                json!({"toolResponse":{"functionResponses":responses}}),
+            )
+            .await?;
+            return Ok(());
+        }
         let mut ids = HashSet::new();
         let mut batch = Vec::with_capacity(calls.len());
         for call in calls {
@@ -1143,6 +1294,25 @@ impl Session {
 
         self.malformed_calls = 0;
         let mut validated = Vec::new();
+        if self.managed
+            && self.pending.is_empty()
+            && let [
+                (
+                    id,
+                    "click",
+                    Ok(Update::Ready(crate::control::Action::Click {
+                        target: crate::models::Target::Semantic(d),
+                        button: crate::desktop::MouseButton::Left,
+                        count: 1,
+                    })),
+                ),
+            ] = batch.as_slice()
+            && d.role == "editor text"
+        {
+            self.editor_click = Some((*id).to_owned());
+        } else {
+            self.editor_click = None;
+        }
         for (id, name, update) in batch {
             self.pending
                 .insert(id.into(), (name.into(), self.scene.clone()));
@@ -1179,7 +1349,28 @@ impl Session {
         if content.get("modelTurn").is_some() || content.get("outputTranscription").is_some() {
             self.interrupted = false;
         }
-        if let Some(parts) = content["modelTurn"]["parts"].as_array() {
+        // A failed action stays unverified until a confirmed correction or new request.
+        // Publish the local outcome once, even if the provider streams several
+        // audio packets or sends both text and an output transcription.
+        let suppress = matches!(destination, Destination::Brain(_))
+            && self.managed
+            && (self.exhausted || self.failure_notice.is_some() || !self.pending.is_empty());
+        if self.pending.is_empty()
+            && content["interrupted"] != true
+            && let Destination::Brain(events) = destination
+            && !self.notice_sent
+            && (content.get("modelTurn").is_some()
+                || content.get("outputTranscription").is_some()
+                || (self.exhausted && content["turnComplete"] == true))
+            && let Some(message) = self.failure_notice
+        {
+            self.notice_sent = true;
+            events
+                .emit(BrainEvent::Activity("Waiting for clarification"))
+                .await?;
+            events.emit(BrainEvent::TextDelta(message.into())).await?;
+        }
+        if !suppress && let Some(parts) = content["modelTurn"]["parts"].as_array() {
             for part in parts {
                 if let Some(data) = part.get("inlineData") {
                     let pcm = decode_audio(data)?;
@@ -1209,6 +1400,10 @@ impl Session {
                     self.recovery = None;
                     self.retries = 0;
                     self.exhausted = false;
+                    self.failure_notice = None;
+                    self.editor_click = None;
+                    self.tab_correction = false;
+                    self.correction_used = false;
                     self.needs_click = false;
                     self.awaiting_answer = false;
                     self.answer_deadline = None;
@@ -1252,7 +1447,7 @@ impl Session {
             if let Some(text) = content["inputTranscription"]["text"].as_str() {
                 crate::debug::delta("Transcript", text);
             }
-            if let Some(text) = content["outputTranscription"]["text"].as_str() {
+            if !suppress && let Some(text) = content["outputTranscription"]["text"].as_str() {
                 events.emit(BrainEvent::TextDelta(text.into())).await?;
             }
             if let Some(ids) = value["toolCallCancellation"]["ids"].as_array() {
@@ -1309,6 +1504,95 @@ mod tests {
     use super::*;
 
     #[test]
+    fn inspected_frames_are_observations_and_do_not_clear_input_guards() {
+        let mut session = Session {
+            managed: true,
+            needs_click: true,
+            ..Default::default()
+        };
+        for observation_id in 2..=5 {
+            let now = Instant::now();
+            let response = session.action_response(
+                "inspect",
+                ResultMsg::Executed {
+                    receipt: crate::desktop::Receipt {
+                        observation_id,
+                        started_at: now,
+                        completed_at: now,
+                    },
+                    timings: crate::control::Timings {
+                        queued: Duration::ZERO,
+                        grounding: None,
+                        execution: Duration::ZERO,
+                    },
+                },
+            );
+            assert_eq!(response["category"], "inspected");
+            assert_eq!(response["result"]["observation_id"], observation_id);
+            assert!(session.needs_click && !session.exhausted);
+        }
+    }
+
+    #[test]
+    fn only_unresolved_editor_line_allows_one_named_tab_correction() {
+        use crate::resolver::Failure;
+        let failed = |e: Failure| ResultMsg::Failed(format!("Resolution stopped. {}", e.message()));
+        let tab = json!({"name":"click","args":{"target":{"label":"plan.md","role":"tab"}}});
+        let mut session = Session {
+            managed: true,
+            ..Default::default()
+        };
+        let response = session.action_response_for("click", failed(Failure::Unresolved), true);
+        assert_eq!(response["executed"], false);
+        assert!(session.needs_click && session.tab_correction && !session.exhausted);
+        assert!(session.accept_correction(&[tab.clone()]));
+        // A verified tab result resets the general retry counter. It cannot
+        // authorize alternating indefinitely between the tab and editor.
+        session.retries = 0;
+        session.action_response_for("click", failed(Failure::Unresolved), true);
+        assert!(session.exhausted);
+        for e in [Failure::Ambiguous, Failure::Blocked, Failure::Stale] {
+            let mut session = Session {
+                managed: true,
+                ..Default::default()
+            };
+            session.action_response_for("click", failed(e), true);
+            assert!(session.exhausted && !session.tab_correction);
+        }
+        for calls in [
+            vec![tab.clone(), tab],
+            vec![json!({"name":"key"})],
+            vec![
+                json!({"name":"click","args":{"target":{"role":"editor text","label":"# heading"}}}),
+            ],
+        ] {
+            let mut session = Session {
+                managed: true,
+                tab_correction: true,
+                ..Default::default()
+            };
+            assert!(!session.accept_correction(&calls));
+        }
+    }
+
+    #[test]
+    fn click_recovery_distinguishes_scene_and_target_from_editor_focus() {
+        let mut session = Session::default();
+        for (reason, category) in [
+            (crate::ui_copy::ERR_CLICK_TARGET, "target"),
+            (crate::ui_copy::ERR_CLICK_CONTEXT, "scene"),
+            (crate::ui_copy::ERR_DRIFT_CANCELLED, "scene"),
+        ] {
+            let response = session.action_response("click", ResultMsg::Failed(reason.into()));
+            assert_eq!(response["category"], category);
+            assert_eq!(response["executed"], false);
+            assert!(!response["next"].as_str().unwrap().contains("editor"));
+        }
+        assert!(session.exhausted);
+        assert!(session.needs_click);
+    }
+
+    #[test]
     fn live_input_transcript_updates_one_bubble_before_final_marker() {
         let mut session = Session::default();
         for (input, expected, finished) in [
@@ -1345,6 +1629,94 @@ mod tests {
 
     fn pcm(mime: &str, bytes: &[u8]) -> Value {
         json!({ "mimeType": mime, "data": STANDARD.encode(bytes) })
+    }
+
+    #[test]
+    fn inspection_cannot_clear_a_rejected_click_but_verified_correction_can() {
+        let mut session = Session {
+            managed: true,
+            ..Default::default()
+        };
+        session.action_response(
+            "click",
+            ResultMsg::Failed(crate::ui_copy::ERR_CLICK_TARGET.into()),
+        );
+        assert!(!session.exhausted && session.failure_notice.is_some());
+        let now = Instant::now();
+        session.action_response(
+            "inspect",
+            ResultMsg::Executed {
+                receipt: crate::desktop::Receipt {
+                    observation_id: 2,
+                    started_at: now,
+                    completed_at: now,
+                },
+                timings: crate::control::Timings {
+                    queued: Duration::ZERO,
+                    grounding: None,
+                    execution: Duration::ZERO,
+                },
+            },
+        );
+        assert!(session.failure_notice.is_some());
+        session.action_response(
+            "click",
+            ResultMsg::Verified(crate::control::Evidence {
+                observation_id: 3,
+                elapsed: Duration::ZERO,
+                verdict: crate::models::Verdict::Confirmed {
+                    reason: "Selected".into(),
+                },
+            }),
+        );
+        assert!(session.failure_notice.is_none() && !session.needs_click);
+    }
+
+    #[tokio::test]
+    async fn blocked_click_cannot_stream_success_and_next_request_can_speak() {
+        let ctx = Ctx {
+            session_id: "blocked-click".into(),
+            generation_id: 1,
+            deadline: Instant::now() + Duration::from_secs(5),
+            cancellation_token: Default::default(),
+        };
+        let mut stream = output(ctx.clone(), move |events| async move {
+            let destination = Destination::Brain(events);
+            let mut session = Session {
+                managed: true,
+                ..Default::default()
+            };
+            let packet = json!({"serverContent":{
+                "modelTurn":{"parts":[{"inlineData":pcm("audio/pcm;rate=24000",&[1,0])},{"text":"Done"}]},
+                "outputTranscription":{"text":"Clicked!"}
+            }});
+            session
+                .pending
+                .insert("click-id".into(), ("click".into(), tools::Scene::default()));
+            session.receive(&ctx, &destination, &packet, true).await?;
+            session.pending.clear();
+            session.action_response(
+                "click",
+                ResultMsg::Failed("Resolution stopped. No verified control.".into()),
+            );
+            for _ in 0..2 {
+                session.receive(&ctx, &destination, &packet, true).await?;
+            }
+            session.input_transcript(&json!({"text":"What is visible?","finished":true}))?;
+            assert!(session.needs_click);
+            let next = json!({"serverContent":{"modelTurn":{"parts":[{"inlineData":pcm("audio/pcm",&[2,0])}]}}});
+            session.receive(&ctx, &destination, &next, true).await?;
+            Ok(())
+        });
+        assert!(matches!(
+            stream.next().await,
+            Some(Ok(BrainEvent::Activity("Waiting for clarification")))
+        ));
+        assert!(
+            matches!(stream.next().await,Some(Ok(BrainEvent::TextDelta(text))) if text.contains("blocked before input"))
+        );
+        assert!(matches!(stream.next().await,Some(Ok(BrainEvent::Audio(samples))) if samples==[2]));
+        assert!(stream.next().await.is_none());
     }
 
     #[test]

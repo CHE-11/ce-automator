@@ -16,6 +16,99 @@ use std::{sync::Arc, time::Duration};
 static SESSION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 use support::{Harness, envelope};
 
+#[tokio::test(start_paused = true)]
+async fn delayed_point_click_rechecks_the_button_and_window_before_dispatch() {
+    use deskdrive::{
+        control::ResultMsg,
+        desktop::{MouseButton, NormPoint, Primitive},
+        models::Target,
+        ui_copy::{ERR_CLICK_CONTEXT, ERR_CLICK_TARGET},
+    };
+    use std::sync::atomic::Ordering;
+
+    let _guard = SESSION.lock().await;
+    performance::Preferences {
+        validate_clicks: true,
+        ..Default::default()
+    }
+    .apply();
+    for case in ["animation", "target", "focus", "wrong frame"] {
+        let io = Arc::new(Harness::default());
+        let control = io.start().await;
+        control
+            .command("Click the new tab button".into())
+            .await
+            .unwrap();
+        until(|| !io.brains.lock().unwrap().is_empty()).await;
+        let (_, brain) = io.brains.lock().unwrap()[0].clone();
+        let mut header = envelope(&control.status().await.unwrap());
+        let baseline = header.observation_id.unwrap();
+        tokio::time::advance(Duration::from_millis(2075)).await;
+        // Harness changes one pixel at (31,23) on a downscaled 64x48 frame.
+        io.pixel.store(255, Ordering::Relaxed);
+        let point = match case {
+            "target" => NormPoint { x: 0.5, y: 0.5 },
+            _ => NormPoint { x: 0.297, y: 0.098 },
+        };
+        if case == "focus" {
+            io.window.store(8, Ordering::Relaxed);
+        }
+        if case == "wrong frame" {
+            header.observation_id = Some(baseline - 1);
+        }
+        brain
+            .unbounded_send(BrainEvent::Update {
+                envelope: header,
+                update: Update::Ready(Action::Click {
+                    target: Target::Point(point),
+                    button: MouseButton::Left,
+                    count: 1,
+                }),
+            })
+            .unwrap();
+        // Let the simulated clock advance through post-click settling.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !io
+                .brain_inputs
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|i| matches!(i, BrainInput::ToolResult { .. }))
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let inputs = io.brain_inputs.lock().unwrap().clone();
+        let result = inputs
+            .iter()
+            .find_map(|i| match i {
+                BrainInput::ToolResult { result, .. } => Some(result),
+                _ => None,
+            })
+            .unwrap();
+        let applied = io.applied.lock().unwrap().clone();
+        if case == "animation" {
+            assert!(
+                matches!(applied.as_slice(), [(id, Primitive::Click { point: p, .. })]
+                if *id == baseline + 1 && *p == point),
+                "{applied:?}, {result:?}"
+            );
+        } else {
+            assert!(applied.is_empty(), "{case}");
+            match case {
+                "focus" => assert_eq!(*result, ResultMsg::Failed(ERR_CLICK_CONTEXT.into())),
+                "target" => assert_eq!(*result, ResultMsg::Failed(ERR_CLICK_TARGET.into())),
+                _ => assert!(
+                    matches!(result, ResultMsg::Nack { reason, .. } if reason == "Stale observation")
+                ),
+            }
+        }
+        control.stop().await.unwrap();
+    }
+}
+
 #[tokio::test]
 async fn ultrawide_click_rejects_changed_button_but_ignores_distant_animation() {
     use deskdrive::desktop::{

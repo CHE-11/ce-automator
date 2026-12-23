@@ -82,6 +82,7 @@ pub struct Harness {
 
 pub fn config() -> ControlConfig {
     ControlConfig {
+        push_to_talk: None,
         start_paused: false,
         deadband_px: 6.,
         double_escape_window: Duration::from_millis(400),
@@ -397,7 +398,7 @@ impl Motor for Harness {
                     point: match query {
                         Target::Point(point) => point,
                         Target::LabeledPoint { .. } => panic!("dual target reached motor"),
-                        Target::Query(_) => NormPoint { x: 0.25, y: 0.75 },
+                        Target::Query(_) | Target::Semantic(_) => NormPoint { x: 0.25, y: 0.75 },
                     },
                     bounds: None,
                 })

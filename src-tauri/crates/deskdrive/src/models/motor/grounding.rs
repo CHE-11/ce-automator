@@ -21,7 +21,7 @@ struct ScopedQuery {
     roi: Rect,
 }
 
-pub(super) async fn locate(
+pub(crate) async fn locate(
     client: &vision::Http,
     obs: &Observation,
     query: &str,
@@ -129,7 +129,7 @@ async fn request(
          Only when no matching element is visible, set found to false and omit coordinates.\n\
          Return only JSON. For a visible match, choose a point inside the control and return \
          {{\"x\":<int 0-1000>,\"y\":<int 0-1000>,\"space\":\"norm1000\"}}.\n\
-         Coordinates are relative to this image, from top left to bottom right."
+         Include the tight control bounds in the same space when available. Coordinates are relative to this image, from top left to bottom right."
     );
     crate::debug::region(obs.observation_id, roi);
     let result = client.structured(prompt, vec![url]).await;

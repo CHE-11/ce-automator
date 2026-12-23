@@ -26,6 +26,8 @@ struct Test {
 
 static TEST: Mutex<Option<Test>> = Mutex::new(None);
 
+pub(super) fn running() -> bool { TEST.lock().unwrap().is_some() }
+
 pub(super) fn stop(label: &str, id: u64) {
     if let Some(test) = TEST.lock().unwrap().as_ref()
         && test.label == label && test.id == id
@@ -40,6 +42,8 @@ pub(super) async fn run(app: &AppHandle, view: &Webview, id: u64, device: String
     let window = view.window();
     let cancel = Arc::new(Notify::new());
     {
+        let session = super::SESSION.lock().unwrap();
+        if session.is_some() { return Err("Stop DeskDrive before testing the microphone.".into()); }
         let mut slot = TEST.lock().unwrap();
         if slot.is_some() {
             return Err("A microphone test is already running.".into());

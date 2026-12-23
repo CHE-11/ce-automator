@@ -167,6 +167,7 @@ impl ConversationMemory {
                 ..
             })) => "contradicted",
             Ok(ResultMsg::Verified(_)) => "uncertain",
+            Ok(ResultMsg::Executed { .. }) if kind == "inspect" => "inspected without input",
             Ok(ResultMsg::Executed { .. }) => "dispatched without verification",
             Ok(ResultMsg::Nack { .. }) => "rejected",
             _ => "failed or incomplete",

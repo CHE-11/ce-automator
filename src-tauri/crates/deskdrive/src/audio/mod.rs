@@ -12,7 +12,7 @@ pub use linux::LinuxAudio;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod native;
 #[cfg(windows)]
-pub use native::{MicrophoneControl, interactive_audio};
+pub use native::{MicrophoneControl, interactive_audio, talk_audio};
 #[cfg(any(test, target_os = "macos", target_os = "windows"))]
 mod rate;
 

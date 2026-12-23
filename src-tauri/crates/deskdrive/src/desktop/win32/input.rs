@@ -26,13 +26,24 @@ fn send(inputs: &[INPUT]) -> Result<(), DesktopError> {
                 && GetAncestor(WindowFromPoint(point), GA_ROOT) as isize == hud;
             for input in inputs {
                 let blocked = match input.r#type {
-                    INPUT_KEYBOARD => GetForegroundWindow() as isize == hud
-                        && input.Anonymous.ki.dwFlags & KEYEVENTF_KEYUP == 0,
-                    INPUT_MOUSE => over_hud && input.Anonymous.mi.dwFlags
-                        & (MOUSEEVENTF_LEFTDOWN | MOUSEEVENTF_RIGHTDOWN | MOUSEEVENTF_MIDDLEDOWN | MOUSEEVENTF_WHEEL) != 0,
+                    INPUT_KEYBOARD => {
+                        GetForegroundWindow() as isize == hud
+                            && input.Anonymous.ki.dwFlags & KEYEVENTF_KEYUP == 0
+                    }
+                    INPUT_MOUSE => {
+                        over_hud
+                            && input.Anonymous.mi.dwFlags
+                                & (MOUSEEVENTF_LEFTDOWN
+                                    | MOUSEEVENTF_RIGHTDOWN
+                                    | MOUSEEVENTF_MIDDLEDOWN
+                                    | MOUSEEVENTF_WHEEL)
+                                != 0
+                    }
                     _ => false,
                 };
-                if blocked { return Err(DesktopError::Cancelled); }
+                if blocked {
+                    return Err(DesktopError::Cancelled);
+                }
             }
         }
     }
@@ -221,6 +232,9 @@ fn unicode_pairs(ch: char, inputs: &mut [INPUT; 4]) -> &[INPUT] {
 }
 
 struct Watch {
+    talk: Option<crate::control::PushToTalk>,
+    space: Cell<Option<bool>>,
+    last_space: Cell<Option<Instant>>,
     tx: broadcast::Sender<Result<InputEvent, String>>,
     cursor: Cell<POINT>,
     escape_down: Cell<bool>,
@@ -274,7 +288,8 @@ impl Watch {
                 };
                 let on_overlay = unsafe {
                     let hit = WindowFromPoint(event.pt);
-                    let hud = crate::desktop::BROWSER_HUD.load(std::sync::atomic::Ordering::Acquire);
+                    let hud =
+                        crate::desktop::BROWSER_HUD.load(std::sync::atomic::Ordering::Acquire);
                     !GetPropW(hit, PILL_PROPERTY).is_null()
                         || (hud != 0 && GetAncestor(hit, GA_ROOT) as isize == hud)
                 };
@@ -286,6 +301,48 @@ impl Watch {
             }
         };
         self.emit(source(event.flags, LLMHF_INJECTED, event.dwExtraInfo), kind);
+    }
+
+    fn consume_space(&self, event: &KBDLLHOOKSTRUCT) -> bool {
+        let Some(talk) = &self.talk else { return false };
+        if event.vkCode != u32::from(VK_SPACE)
+            || source(event.flags, LLKHF_INJECTED, event.dwExtraInfo) != InputSource::Physical
+        {
+            return false;
+        }
+        if event.flags & LLKHF_UP != 0 {
+            self.last_space.set(None);
+            if self.space.take() == Some(true) {
+                talk.release();
+                return true;
+            }
+            return false;
+        }
+        self.last_space.set(Some(Instant::now()));
+        if let Some(consumed) = self.space.get() {
+            return consumed;
+        }
+        let consumed = talk.press();
+        self.space.set(Some(consumed));
+        consumed
+    }
+
+    fn check_release(&self, physical_down: bool) {
+        // Suppressed keys may never enter the asynchronous key state.
+        // Allow for the initial Windows typematic delay before checking.
+        if self.space.get() == Some(true)
+            && self
+                .last_space
+                .get()
+                .is_some_and(|at| at.elapsed() > std::time::Duration::from_millis(1500))
+            && !physical_down
+        {
+            if let Some(talk) = &self.talk {
+                talk.abort();
+            }
+            self.space.set(None);
+            self.last_space.set(None);
+        }
     }
 
     fn on_key(&self, event: &KBDLLHOOKSTRUCT) {
@@ -321,11 +378,19 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
 
 unsafe extern "system" fn key_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 {
-        WATCH.with(|watch| {
-            if let Some(watch) = watch.get() {
-                watch.on_key(unsafe { &*(lp as *const KBDLLHOOKSTRUCT) });
+        if WATCH.with(|watch| {
+            let Some(watch) = watch.get() else {
+                return false;
+            };
+            let event = unsafe { &*(lp as *const KBDLLHOOKSTRUCT) };
+            if watch.consume_space(event) {
+                return true;
             }
-        });
+            watch.on_key(event);
+            false
+        }) {
+            return 1;
+        }
     }
     unsafe { CallNextHookEx(null_mut(), code, wp, lp) }
 }
@@ -361,6 +426,7 @@ impl Drop for Hooks {
 }
 
 fn watch(
+    talk: Option<crate::control::PushToTalk>,
     tx: &broadcast::Sender<Result<InputEvent, String>>,
     ready: mpsc::SyncSender<()>,
 ) -> io::Result<()> {
@@ -371,6 +437,11 @@ fn watch(
     }
     WATCH.with(|state| {
         let _ = state.set(Watch {
+            talk,
+            space: Cell::new(
+                (unsafe { GetAsyncKeyState(i32::from(VK_SPACE)) } < 0).then_some(false),
+            ),
+            last_space: Cell::default(),
             tx: tx.clone(),
             cursor: Cell::new(cursor),
             escape_down: Cell::new(false),
@@ -379,7 +450,12 @@ fn watch(
     let _hooks = Hooks::install()?;
     let _ = ready.send(());
     let mut msg = MSG::default();
-    while tx.receiver_count() != 0 {
+    while tx.receiver_count() != 0 || WATCH.with(|w| w.get().unwrap().space.get() == Some(true)) {
+        WATCH.with(|w| {
+            w.get()
+                .unwrap()
+                .check_release(unsafe { GetAsyncKeyState(i32::from(VK_SPACE)) } < 0)
+        });
         // Low-level events wake the thread immediately. The timeout only
         // bounds teardown after the stream has been dropped.
         unsafe {
@@ -399,13 +475,19 @@ fn watch(
     Ok(())
 }
 
-pub(super) fn events() -> BoxStream<'static, Result<InputEvent, DesktopError>> {
+pub(super) fn events(
+    talk: Option<crate::control::PushToTalk>,
+) -> BoxStream<'static, Result<InputEvent, DesktopError>> {
     let (tx, rx) = broadcast::channel(512);
     let (ready, installed) = mpsc::sync_channel(1);
     let thread = std::thread::Builder::new()
         .name("deskdrive-input".into())
         .spawn(move || {
-            if let Err(error) = watch(&tx, ready) {
+            let result = watch(talk.clone(), &tx, ready);
+            if let Some(talk) = talk {
+                talk.abort();
+            }
+            if let Err(error) = result {
                 let _ = tx.send(Err(error.to_string()));
             }
         });
@@ -511,9 +593,55 @@ mod tests {
     }
 
     #[test]
+    fn push_to_talk_requires_a_fresh_physical_press_and_pairs_release() {
+        let key = crate::control::PushToTalk::default();
+        let watch = Watch {
+            tx: broadcast::channel(8).0,
+            cursor: Cell::default(),
+            escape_down: Cell::default(),
+            talk: Some(key.clone()),
+            space: Cell::default(),
+            last_space: Cell::default(),
+        };
+        let send = |flags| {
+            watch.consume_space(&KBDLLHOOKSTRUCT {
+                vkCode: u32::from(VK_SPACE),
+                flags,
+                ..Default::default()
+            })
+        };
+        assert!(!send(0));
+        key.playing(true);
+        assert!(!send(0));
+        assert!(!send(LLKHF_UP));
+        assert!(!send(LLKHF_INJECTED));
+        assert!(!key.held());
+        assert!(send(0));
+        let first = key.active_hold().unwrap();
+        assert!(send(0));
+        assert!(!send(LLKHF_UP | LLKHF_INJECTED));
+        assert_eq!(key.active_hold(), Some(first));
+        key.playing(false);
+        assert!(send(LLKHF_UP));
+        assert!(!key.held());
+        key.playing(true);
+        assert!(send(0));
+        watch
+            .last_space
+            .set(Some(Instant::now() - std::time::Duration::from_secs(2)));
+        watch.check_release(true);
+        assert!(key.held());
+        watch.check_release(false);
+        assert!(!key.held());
+    }
+
+    #[test]
     fn held_escape_is_one_tap_until_physical_release() {
         let (tx, mut rx) = broadcast::channel(8);
         let watch = Watch {
+            talk: None,
+            space: Cell::default(),
+            last_space: Cell::default(),
             tx,
             cursor: Cell::default(),
             escape_down: Cell::new(false),

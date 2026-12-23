@@ -99,12 +99,10 @@ pub(super) fn for_view(motor: super::MotorMode, view: View, live: bool) -> Vec<V
             r#"Prefer {"point":{"x":0.75,"y":0.2}} for visible controls. Use {"query":"button label"} only with a grounding model."#
         }
     };
-    let guidance = if live {
-        "Use one field only."
-    } else {
-        guidance
-    };
-    let target = if motor == super::MotorMode::Direct && !automation {
+    let target = if live || crate::performance::current().is_some() {
+        json!({"type":"object","description":"Use the visible label only, never a path or selector. Use editor text for a literal document line. For a Description input at the bottom use label Description, role text field and region bottom. Describe unnamed icons. Preserve region, role and nearby landmarks. Coordinates cannot authorize input.",
+            "properties":{"label":string,"description":string,"role":{"type":"string","enum":["button","tab","link","text field","editor text","menu","menu item","checkbox"]},"region":{"type":"string","description":"left pane, right pane, top, bottom or toolbar"},"relation":{"type":"string","enum":["beside","below","inside"]},"anchor":string}})
+    } else if motor == super::MotorMode::Direct && !automation {
         json!({
             "type":"object",
             "description":if live { guidance.into() } else { format!("Send exactly one target field, never both query and point. {guidance} If the requested control is absent, obscured or ambiguous, explain that without acting. Never guess its position.") },
@@ -148,7 +146,7 @@ pub(super) fn for_view(motor: super::MotorMode, view: View, live: bool) -> Vec<V
             "{description} Use at most one drawing tool call per turn. Use annotate for up to 16 shapes in one update."
         )
     };
-    vec![
+    let declarations = vec![
         function(
             "move",
             "Hover the pointer without clicking. Do not call move before click, drag, or scroll.",
@@ -157,8 +155,8 @@ pub(super) fn for_view(motor: super::MotorMode, view: View, live: bool) -> Vec<V
         ),
         function(
             "click",
-            "Move the pointer to a target and click it (defaults to one left click; no separate move call needed). After clicking, inspect the updated screenshot: if the requested change is now visible (even if verification reports uncertain), finish by replying briefly with no tool calls instead of clicking again.",
-            json!({"target":target,
+            "Click one named or described control once. Give the expected visible outcome. Wait for verification. Never repeat uncertain input.",
+            json!({"target":target,"expectedEffect":string,
             "button":{"type":"string","enum":["left","middle","right"]},"count":{"type":"integer","minimum":1,"maximum":u8::MAX}}),
             &["target"],
         ),
@@ -188,7 +186,7 @@ pub(super) fn for_view(motor: super::MotorMode, view: View, live: bool) -> Vec<V
         ),
         function(
             "inspect",
-            "Inspect the screen or target",
+            "Refresh the screen or locate a target without input. Use the returned view for the next action. Do not repeat an unchanged inspection.",
             json!({"target":target}),
             &[],
         ),
@@ -250,7 +248,29 @@ pub(super) fn for_view(motor: super::MotorMode, view: View, live: bool) -> Vec<V
             }),
             &["intent", "target", "expected_effect"],
         ),
-    ]
+    ];
+    declarations
+}
+
+#[test]
+fn mixed_inspection_prefers_the_label_and_validates_the_hint() {
+    let scene = Scene {
+        view: View::Monitor(1),
+        ..Default::default()
+    };
+    let inspect = |x| {
+        scene.update(
+            "inspect",
+            json!({"target":{"query":"Styles tab","point":{"x":x,"y":0.3}}}),
+        )
+    };
+    assert_eq!(
+        inspect(0.91).unwrap(),
+        Update::Ready(Action::Inspect {
+            target: Some(Target::Query("Styles tab".into()))
+        })
+    );
+    assert!(inspect(1.5).is_err());
 }
 
 #[test]
@@ -482,6 +502,68 @@ fn target(value: &Value, field: &str, scene: &Scene) -> Result<Target, ModelErro
             .filter(|rest| !rest.is_empty());
         return Ok(Target::Query(stripped.unwrap_or(query).into()));
     }
+    if value.get("label").is_some()
+        || value.get("description").is_some()
+        || value.get("query").is_some() && value.as_object().is_some_and(|o| o.len() > 1)
+    {
+        let mut obj = value.clone();
+        // Older Live schemas advertised both names. Only discard a redundant
+        // alias when it agrees with the label. Never evaluate provider selectors.
+        if let Some(label) = value["label"].as_str()
+            && let Some(alias) = value.get("query")
+        {
+            let alias = alias
+                .as_str()
+                .ok_or_else(|| invalid("Expected a label"))?
+                .trim();
+            if alias != label.trim()
+                && !(value["role"] == "tab"
+                    && !label.contains('"')
+                    && alias == format!(r#"//TabItem[contains(@Name, "{label}")]"#))
+            {
+                return Err(invalid("Conflicting labels. Send only the visible label."));
+            }
+            obj.as_object_mut().unwrap().remove("query");
+        }
+        let hint = obj.as_object_mut().and_then(|v| v.remove("point"));
+        let mut d: crate::resolver::Description =
+            serde_json::from_value(obj).map_err(|_| invalid("Invalid semantic control fields"))?;
+        // A file path that repeats the tab name isn't a visible parent.
+        // Keep normal uniqueness checks, including for same-name files.
+        if d.role == "tab"
+            && d.relation == "inside"
+            && d.anchor.as_bytes().get(1..3) == Some(b":\\")
+        {
+            if d.label.is_empty()
+                || !d
+                    .anchor
+                    .rsplit('\\')
+                    .next()
+                    .is_some_and(|leaf| leaf.eq_ignore_ascii_case(&d.label))
+            {
+                return Err(invalid(
+                    "File and tab names disagree. Specify the visible tab.",
+                ));
+            }
+            d.anchor.clear();
+            d.relation.clear();
+        }
+        let line = d.label.trim_start();
+        let rest = line.trim_start_matches('#');
+        if matches!(d.role.as_str(), "text field" | "input")
+            && (1..=6).contains(&(line.len() - rest.len()))
+            && rest.starts_with(' ')
+        {
+            d.role = "editor text".into();
+        }
+        d.point = hint.map(|p| point(&p, field, scene)).transpose()?;
+        if !d.valid() {
+            return Err(invalid(
+                "Provide an exact label or description, with a supported role and landmark.",
+            ));
+        }
+        return Ok(Target::Semantic(Box::new(d)));
+    }
     if let Some(fields) = value.as_object().filter(|fields| fields.len() == 1) {
         if let Some(query) = fields.get("query").and_then(Value::as_str) {
             return Ok(Target::Query(query.into()));
@@ -511,6 +593,11 @@ fn click_target(value: &Value, scene: &Scene) -> Result<Target, ModelError> {
 }
 
 fn parse(name: &str, args: &Value, scene: &Scene) -> Result<Update, ModelError> {
+    if args.get("detail_id").is_some() {
+        return Err(invalid(
+            "Obsolete click protocol. Describe the intended control.",
+        ));
+    }
     if !args.is_object() {
         return Err(invalid("Tool arguments must be a JSON object"));
     }
@@ -557,7 +644,20 @@ fn parse(name: &str, args: &Value, scene: &Scene) -> Result<Update, ModelError> 
             target: target(&args["target"], "target", scene)?,
         },
         "click" => Action::Click {
-            target: click_target(&args["target"], scene)?,
+            target: {
+                let t = click_target(&args["target"], scene)?;
+                if let Some(effect) = args.get("expectedEffect") {
+                    let mut d = crate::resolver::describe(&t, "")
+                        .map_err(|_| invalid("Expected a named or described control"))?;
+                    d.expected_effect = effect
+                        .as_str()
+                        .ok_or_else(|| invalid("expectedEffect must be text"))?
+                        .into();
+                    Target::Semantic(Box::new(d))
+                } else {
+                    t
+                }
+            },
             button: match args.get("button") {
                 None | Some(Value::Null) => MouseButton::Left,
                 Some(value) => match value.as_str() {
@@ -589,7 +689,15 @@ fn parse(name: &str, args: &Value, scene: &Scene) -> Result<Update, ModelError> 
             target: args
                 .get("target")
                 .filter(|v| !v.is_null())
-                .map(|v| target(v, "target", scene))
+                .map(|v| {
+                    // A read-only inspection can use the label and ignore a redundant hint.
+                    let target = click_target(v, scene)?;
+                    check_target("target", &target)?;
+                    Ok::<_, ModelError>(match target {
+                        Target::LabeledPoint { query, .. } => Target::Query(query),
+                        other => other,
+                    })
+                })
                 .transpose()?,
         },
         "circle" => Action::Circle {
@@ -639,7 +747,8 @@ fn check_target(field: &str, target: &Target) -> Result<(), ModelError> {
             Err(invalid(format!("{field}.query must be a nonblank string")))
         }
         Target::LabeledPoint { point, .. } => check_point(&format!("{field}.point"), *point),
-        Target::Query(_) => Ok(()),
+        Target::Semantic(d) if !d.valid() => Err(invalid("Invalid semantic target")),
+        Target::Semantic(_) | Target::Query(_) => Ok(()),
     }
 }
 
@@ -994,4 +1103,112 @@ mod tests {
             "{err}"
         );
     }
+}
+
+#[test]
+fn live_semantic_targets_need_no_preview_or_model_point() {
+    let scene = Scene {
+        view: View::Monitor(1),
+        ..Default::default()
+    };
+    let tools = for_view(super::MotorMode::Direct, scene.view, true);
+    let schema = serde_json::to_string(&tools).unwrap();
+    assert!(!schema.contains("detail_id") && !schema.contains("confirm_click"));
+    let click = tools.iter().find(|v| v["name"] == "click").unwrap();
+    assert!(
+        click
+            .pointer("/parameters/properties/target/properties/label")
+            .is_some()
+    );
+    assert!(
+        click
+            .pointer("/parameters/properties/target/properties/point")
+            .is_none()
+    );
+    assert!(
+        click
+            .pointer("/parameters/properties/target/properties/query")
+            .is_none()
+    );
+    for target in [
+        json!({"label":"Try again","role":"button","region":"left pane"}),
+        json!({"description":"plus","role":"button","relation":"beside","anchor":"current tab"}),
+    ] {
+        let call = scene
+            .update(
+                "click",
+                json!({"target":target,"expectedEffect":"Retry begins"}),
+            )
+            .unwrap();
+        let Update::Ready(Action::Click {
+            target: Target::Semantic(d),
+            ..
+        }) = call
+        else {
+            panic!("missing semantic target")
+        };
+        assert_eq!(d.expected_effect, "Retry begins");
+        assert!(d.valid());
+    }
+    for _ in 0..3 {
+        assert!(
+            scene
+                .update(
+                    "click",
+                    json!({"detail_id":"D1","target":{"label":"Styles"}})
+                )
+                .is_err()
+        );
+        assert!(
+            scene
+                .update("confirm_click", json!({"x":0.5,"y":0.5}))
+                .is_err()
+        );
+        assert!(
+            scene
+                .update(
+                    "click",
+                    json!({"target":{"label":"Styles","userProvided":true}})
+                )
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn live_editor_tab_replay() {
+    let scene = Scene {
+        view: View::Monitor(1),
+        ..Default::default()
+    };
+    let mut target = json!({"label":"plan.md","role":"tab","region":"top","relation":"inside",
+        "description":"The tab for plan.md in the editor","anchor":r"C:\fixture\plan.md",
+        "query":r#"//TabItem[contains(@Name, "plan.md")]"#});
+    let click = |target: &Value| {
+        scene.update("click",json!({"target":target,"expectedEffect":"Focus on the plan.md editor tab","count":1,"button":"left"}))
+    };
+    let Update::Ready(Action::Click {
+        target: Target::Semantic(d),
+        ..
+    }) = click(&target).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!((&*d.label, &*d.role, &*d.region), ("plan.md", "tab", "top"));
+    assert!(d.anchor.is_empty() && d.relation.is_empty());
+    target["query"] = json!("other.md");
+    assert!(click(&target).is_err());
+    target["query"] = json!("plan.md");
+    target["anchor"] = json!(r"C:\fixture\other.md");
+    assert!(click(&target).is_err());
+    assert!(click(&json!({"query":"plan.md","role":"tab"})).is_ok());
+    let Update::Ready(Action::Click {
+        target: Target::Semantic(line),
+        ..
+    }) = click(&json!({"label":"# 1. Overall comparison","role":"text field","region":"top"}))
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(line.role, "editor text");
 }

@@ -530,7 +530,7 @@ impl Brain for Chat {
                             }
                         }
                     }
-                    BrainInput::Audio(_) => {
+                    BrainInput::AudioEnd | BrainInput::Audio(_) => {
                         return Err(ModelError::Config(
                             "Transcribe audio before sending it to a chat model".into(),
                         ));

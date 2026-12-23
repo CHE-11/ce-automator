@@ -28,7 +28,7 @@ pub(super) struct CpalAudio {
 #[cfg(windows)]
 mod selection;
 #[cfg(windows)]
-pub use selection::{MicrophoneControl, interactive_audio};
+pub use selection::{MicrophoneControl, interactive_audio, talk_audio};
 
 #[derive(Default)]
 struct Output {
@@ -79,7 +79,7 @@ impl AudioBackend for CpalAudio {
         let (tx, rx) = mpsc::channel(QUEUE_DEPTH);
         tokio::spawn(async move {
             let (failed, mut errors) = mpsc::channel(1);
-            let error = match microphone(None, tx.clone(), failed, None) {
+            let error = match microphone(None, tx.clone(), failed, None, None) {
                 Err(error) => error,
                 Ok(_stream) => tokio::select! {
                     _ = tx.closed() => return,
@@ -161,11 +161,15 @@ fn microphone(
     tx: mpsc::Sender<Result<Pcm, AudioError>>,
     failed: mpsc::Sender<AudioError>,
     muted: Option<Arc<AtomicBool>>,
+    hold: Option<(crate::control::PushToTalk, u64)>,
 ) -> Result<Stream, AudioError> {
+    let ended = || hold.as_ref().is_some_and(|(talk, id)| talk.active_hold() != Some(*id));
+    if ended() { return Err(unavailable("Hold ended")); }
     let device = device
         .or_else(|| cpal::default_host().default_input_device())
         .ok_or_else(|| unavailable(std::io::ErrorKind::NotFound))?;
     let stream = build_stream!(input, &device, device.default_input_config(), tx, failed, muted);
+    if ended() { return Err(unavailable("Hold ended")); }
     stream.play().map_err(unavailable)?;
     Ok(stream)
 }

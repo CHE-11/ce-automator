@@ -36,7 +36,8 @@ export function DeskDriveHudView({session:s,send,error}: ReturnType<typeof useDe
   const full=open || !!picker;
   const tucked=docked && !picker && !hovered && !s.review && !error && s.state!=="editing";
   const mode=tucked?"tucked":docked?(full?"top-expanded":"top-bar"):String(full);
-  const level=s.muted || s.textOnly ? 0 : Math.min(100,Math.max(0,s.level??0));
+  const recording=s.recording && !s.muted && !s.textOnly;
+  const level=recording ? Math.min(100,Math.max(0,s.level??0)) : 0;
   useEffect(()=>{
     if(s.id) void deskDrive("expand",s.id,mode).catch(()=>setDocked(false));
   },[mode,s.id]);
@@ -45,7 +46,9 @@ export function DeskDriveHudView({session:s,send,error}: ReturnType<typeof useDe
     if(el) el.scrollTop=el.scrollHeight;
   },[picker,open,tucked,s.command,s.partial,s.answer,s.action,s.activity,error]);
   const paused=s.state==="paused" || s.state==="editing";
-  const status=s.speaking?"Speaking":s.state==="running" && s.activity?s.activity:s.state;
+  const status=recording?"Recording · Release to send":s.speaking?"Speaking":
+    s.state==="ready" && !s.muted && !s.textOnly?"Hold Space to talk":
+    s.state==="running" && s.activity?s.activity:s.state;
   const launching=s.state==="idle" || s.state==="starting";
   const initialStart=!s.hasStarted && (paused || launching);
   return <main id="desk-drive-hud" onPointerLeave={()=>setHovered(false)}
@@ -60,7 +63,7 @@ export function DeskDriveHudView({session:s,send,error}: ReturnType<typeof useDe
     <header id="desk-drive-bar" className="flex h-14 shrink-0 items-center gap-2 px-3">
       <span id="desk-drive-dot" className={cn("size-2 rounded-full bg-emerald-400",paused && "bg-amber-400")} />
       <button id="desk-drive-expand" title={open?"Hide conversation":"Show conversation"} aria-expanded={open} onClick={()=>setExpanded(!expanded)} className="flex min-w-0 flex-1 items-center gap-2 capitalize">
-        <span id="desk-drive-status" title={status} aria-live="polite" className="truncate">{status}</span>
+        <span id="desk-drive-status" title={status} aria-live="polite" className={cn("min-w-0 text-left normal-case leading-tight",recording?"text-xs text-emerald-300":"line-clamp-2")}>{status}</span>
         <span id="desk-drive-chat-icon" className={cn(button,"ml-auto shrink-0",open && "bg-sky-400/20 text-sky-300 ring-1 ring-sky-300/40")}><MessageCircle size={18}/></span>
       </button>
       <button id="desk-drive-source" title="Select screen or window" aria-label="Select screen or window"

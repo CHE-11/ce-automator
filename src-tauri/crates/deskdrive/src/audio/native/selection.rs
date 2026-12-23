@@ -4,13 +4,27 @@ use std::time::Instant;
 
 #[derive(Clone)]
 pub struct MicrophoneControl {
+    talk: Option<crate::control::PushToTalk>,
+    recording: Arc<AtomicU64>,
     pub muted: Arc<std::sync::atomic::AtomicBool>,
     selected: watch::Sender<Option<String>>,
     level: Arc<Mutex<Option<(Instant, u8)>>>,
 }
 
 pub fn interactive_audio() -> (Arc<dyn AudioBackend>, MicrophoneControl) {
+    interactive_with_gate(None)
+}
+
+pub fn talk_audio(talk: crate::control::PushToTalk) -> (Arc<dyn AudioBackend>, MicrophoneControl) {
+    interactive_with_gate(Some(talk))
+}
+
+fn interactive_with_gate(
+    talk: Option<crate::control::PushToTalk>,
+) -> (Arc<dyn AudioBackend>, MicrophoneControl) {
     let control = MicrophoneControl {
+        talk,
+        recording: Default::default(),
         muted: Default::default(),
         selected: watch::channel(None).0,
         level: Default::default(),
@@ -61,6 +75,13 @@ impl MicrophoneControl {
         });
     }
 
+    pub fn recording(&self) -> bool {
+        self.talk
+            .as_ref()
+            .and_then(|t| t.active_hold())
+            .is_some_and(|id| self.recording.load(Ordering::Acquire) == id)
+    }
+
     pub fn level(&self) -> u8 {
         self.level
             .lock()
@@ -70,12 +91,50 @@ impl MicrophoneControl {
     }
 
     pub(super) fn capture(&self) -> BoxStream<'static, Result<Pcm, AudioError>> {
+        if let Some(talk) = self.talk.clone() {
+            use futures::StreamExt;
+            let Some(id) = talk.active_hold() else {
+                return futures::stream::empty().boxed();
+            };
+            let control = self.clone();
+            let selected = self.selected();
+            // The caller owns the WASAPI stream. Dropping the hold drops the device,
+            // even when no packets arrive or the model is busy.
+            return futures::stream::try_unfold(None, move |input| {
+                let control = control.clone();
+                let talk = talk.clone();
+                let selected = selected.clone();
+                async move {
+                    let mut input = match input {
+                        Some(input) => input,
+                        None => {
+                            let input = Input::open(selected, control.muted.clone(), Some((talk.clone(), id))).await?;
+                            if talk.active_hold() != Some(id) { return Ok(None); }
+                            *control.level.lock().unwrap() = None;
+                            control.recording.store(id, Ordering::Release);
+                            input
+                        }
+                    };
+                    let pcm = tokio::select! {
+                        biased;
+                        Some(error) = input.errors.recv() => return Err(error),
+                        packet = input.samples.recv() => packet.ok_or_else(|| unavailable("Microphone disconnected"))??,
+                    };
+                    if talk.active_hold() != Some(id) { return Ok(None); }
+                    *control.level.lock().unwrap() = Some((Instant::now(), loudness(&pcm)));
+                    Ok(Some((pcm, Some(input))))
+                }
+            }).boxed();
+        }
         // Hardware already has a bounded queue. Don't accumulate a second
         // backlog between a device switch and the speech recognizer.
         let (tx, rx) = mpsc::channel(1);
         let control = self.clone();
         tokio::spawn(async move {
-            if let Err(error) = control.forward(&tx, |id| Input::open(id, control.muted.clone())).await {
+            if let Err(error) = control
+                .forward(&tx, |id| Input::open(id, control.muted.clone(), None))
+                .await
+            {
                 let _ = tx.send(Err(error)).await;
             }
         });
@@ -140,7 +199,11 @@ struct Input<S> {
 }
 
 impl Input<Stream> {
-    async fn open(id: Option<String>, muted: Arc<AtomicBool>) -> Result<Self, AudioError> {
+    async fn open(
+        id: Option<String>,
+        muted: Arc<AtomicBool>,
+        hold: Option<(crate::control::PushToTalk, u64)>,
+    ) -> Result<Self, AudioError> {
         tokio::task::spawn_blocking(move || {
             let device = match id {
                 None => None,
@@ -156,7 +219,7 @@ impl Input<Stream> {
             let (tx, samples) = mpsc::channel(3 * 16_000 / CAPTURE_SAMPLES);
             let (failed, errors) = mpsc::channel(1);
             Ok(Self {
-                _stream: microphone(device, tx, failed, Some(muted))?,
+                _stream: microphone(device, tx, failed, Some(muted), hold)?,
                 samples,
                 errors,
             })

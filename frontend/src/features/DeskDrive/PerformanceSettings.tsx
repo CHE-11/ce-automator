@@ -8,8 +8,7 @@ const groups = [
   {
     id: "speech", title: "Speech detection", icon: AudioLines,
     items: [
-      { key: "interrupt", label: "Interrupt replies", help: "Start speaking to cut off a spoken reply." },
-      { key: "commands", label: "Voice shortcuts", help: "Say “pause”, “resume” or “stop” to control DeskDrive directly." },
+      { key: "commands", label: "Voice shortcuts", help: "Hold Space and say “pause” or “stop”. Use the HUD to resume." },
       { key: "adaptive", label: "Adapt to background noise", help: "Raise the threshold in noisy rooms to avoid false starts." },
       { key: "sensitivity", label: "Speech threshold", help: "Choose 150–2,500. Lower values pick up quieter voices.", min: 150, max: 2500 },
       { key: "onset_ms", label: "Speech start", help: "Require 30–300 ms of speech to ignore brief sounds.", min: 30, max: 300 },

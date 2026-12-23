@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { AppWindowMac, Check, Mic, Monitor, X } from "lucide-react";
-import { deskDrive } from "@/lib/browser-client";
+import { deskDrive, previewDeskDriveSource } from "@/lib/browser-client";
 import { cn } from "@/lib/cn";
 import type { DeskDriveSession } from "@type/browser";
 
@@ -19,7 +19,10 @@ export function HudPicker({ kind, session, close, choose }: {
     void deskDrive(mic ? "devices" : "sources", session.id).then(rows => {
       if (live) setItems(mic ? [["", "System microphone"], ...rows] : rows);
     }).catch(() => { if (live) setFailed(true); });
-    return () => { live = false; };
+    return () => {
+      live = false;
+      if (!mic) previewDeskDriveSource(session.id, "");
+    };
   }, [mic, session.id]);
   const [numberError, setNumberError] = useState(false);
   async function showNumbers() {
@@ -28,10 +31,12 @@ export function HudPicker({ kind, session, close, choose }: {
     catch { setNumberError(true); }
   }
   return <HudPickerList mic={mic} selected={selected} items={items} failed={failed} close={close} choose={choose}
+    preview={mic ? undefined : key => previewDeskDriveSource(session.id, key)}
     showNumbers={showNumbers} numberError={numberError}/>;
 }
 
-export function HudPickerList({ mic, selected, items, failed, close, choose, showNumbers, numberError }: {
+export function HudPickerList({ mic, selected, items, failed, close, choose, preview, showNumbers, numberError }: {
+  preview?: (key: string) => void;
   showNumbers: () => void;
   numberError: boolean;
   mic: boolean;
@@ -74,6 +79,7 @@ export function HudPickerList({ mic, selected, items, failed, close, choose, sho
         {rows.map(([key, label], i) => {
           const active = selected === key;
           return <button id={id+"-"+i} key={key} title={label} aria-pressed={active} onClick={() => choose(key)}
+            onPointerEnter={() => preview?.(key)} onPointerLeave={() => preview?.("")}
             className={cn("mb-1 flex w-full items-center gap-3 rounded-xl px-2 py-1.5 text-left focus-visible:ring-2 focus-visible:ring-inset",
               active ? "bg-sky-400/15 text-sky-200 ring-1 ring-sky-300/25" : "text-slate-200 hover:bg-white/10")}>
             <span id={id+"-icon-"+i} className={cn("rounded-lg bg-white/5 p-1.5", active && "bg-sky-400/20")}><Icon size={16}/></span>

@@ -185,6 +185,53 @@ async fn openai_grounder_maps_pixels_and_normalized_boxes_back_to_the_display() 
 }
 
 #[tokio::test]
+async fn icon_benchmark_scores_the_real_adapter_with_scripted_responses() {
+    use deskdrive::resolver::Settings;
+    let (endpoint, requests) = fixture::http(vec![
+        json!({"x":396,"y":44,"space":"pixel"}),
+        json!({"x":92,"y":178,"space":"pixel"}),
+        json!({"x":92,"y":72,"space":"pixel"}),
+        json!({"found":false}),
+        json!({"x":92,"y":120,"space":"pixel"}),
+    ])
+    .await;
+    let profile = Settings {
+        endpoint,
+        model: "fixture".into(),
+        ..Default::default()
+    };
+    let results = profile.benchmark_icons().await.unwrap();
+    assert_eq!(
+        results.iter().map(|r| r.outcome).collect::<Vec<_>>(),
+        ["hit", "hit", "miss", "unresolved", "falsePositive"]
+    );
+    let requests = requests.await.unwrap();
+    assert_eq!(requests.len(), 5);
+    for (request, row) in requests.iter().zip(results) {
+        let content = &request.body["messages"][0]["content"];
+        assert!(content[0]["text"].as_str().unwrap().contains(row.icon));
+        let data = content[1]["image_url"]["url"].as_str().unwrap();
+        let png = STANDARD
+            .decode(data.strip_prefix("data:image/png;base64,").unwrap())
+            .unwrap();
+        let image = image::load_from_memory(&png).unwrap().into_rgba8();
+        assert_eq!(image.dimensions(), (640, 240));
+    }
+}
+
+#[tokio::test]
+async fn icon_benchmark_rejects_unconfigured_or_unapproved_servers() {
+    use deskdrive::resolver::Settings;
+    assert!(Settings::default().benchmark_icons().await.is_err());
+    let profile = Settings {
+        endpoint: "https://example.invalid/v1".into(),
+        model: "fixture".into(),
+        ..Default::default()
+    };
+    assert!(profile.benchmark_icons().await.is_err());
+}
+
+#[tokio::test]
 async fn grounding_limits_the_image_to_an_explicit_roi_and_maps_back_to_source_pixels() {
     let (url, requests) = fixture::http(vec![json!({
         "choices":[{"message":{"content":r#"{"x":1,"y":0,"space":"normalized"}"#}}]

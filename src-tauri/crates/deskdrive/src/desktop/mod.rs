@@ -23,6 +23,7 @@ pub(crate) mod win32;
 #[cfg(target_os = "linux")]
 pub mod x11;
 
+pub(crate) use driver::click_patch;
 use driver::{DesktopCore, Driver};
 pub use fake::FakeDesktop;
 pub use geometry::{CoordinateMapper, LogicalPoint};
@@ -95,7 +96,17 @@ pub fn platform_desktop() -> Result<Arc<dyn DesktopBackend>, DesktopError> {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BrowserTabs {
+    pub active: u32,
+    pub ids: Vec<u32>,
+}
+
 pub trait DesktopBackend: Send + Sync {
+    /// Only the embedding browser can attest to its own foreground tab strip.
+    fn browser_tabs(&self, _window: &WindowInfo) -> Option<BrowserTabs> {
+        None
+    }
     fn observe(&self, request: CaptureRequest) -> BoxFuture<'_, Result<Observation, DesktopError>>;
 
     /// Resolve points against the named observation. Reject stale geometry and
@@ -298,6 +309,10 @@ pub enum DesktopError {
     Unavailable(String),
     #[error("Observation {0} no longer matches the display geometry")]
     StaleObservation(u64),
+    #[error("Input blocked before dispatch: {0}")]
+    TargetRejected(&'static str),
+    #[error("partial_dispatch: input may have occurred. Do not repeat. {0}")]
+    PartialDispatch(String),
     #[error("Invalid input: {0}")]
     InvalidInput(String),
     #[error("Desktop operation cancelled")]

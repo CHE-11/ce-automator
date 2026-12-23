@@ -180,6 +180,7 @@ impl Brain for Gateway {
         let inputs = input.then(|input| async move {
             Ok(match input {
                 BrainInput::Text(text) => json!({"type":"text","text":text}),
+                BrainInput::AudioEnd => json!({"type":"audio_end"}),
                 BrainInput::Audio(pcm) => json!({"type":"audio","pcm":pcm}),
                 BrainInput::Observation {observation:o, scene_revision} => json!({
                     "type":"observation","observation":observation(o).await?,"scene_revision":scene_revision

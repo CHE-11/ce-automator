@@ -19,12 +19,12 @@ pub(super) async fn execute(
         }) => {
             let before = work.before().await?;
             let fresh = work.capture(work.capture_request.clone()).await?;
-            if fresh.active_window != before.active_window
-                || fresh.bounds != before.bounds
-                || !fresh
-                    .pointer
-                    .as_ref()
-                    .is_some_and(|p| p.point == point && !p.left && !p.right)
+            if !super::gate::same_context(&before, &fresh)
+                || (crate::resolver::user_click(&work.original, fresh.bounds) != Some(point)
+                    && !fresh
+                        .pointer
+                        .as_ref()
+                        .is_some_and(|p| p.point == point && !p.left && !p.right))
             {
                 return Ok(ResultMsg::Failed("Pointer or window changed".into()));
             }
@@ -48,10 +48,22 @@ pub(super) async fn execute(
         }
         Update::Ready(Action::Key { chord }) => {
             let before = work.capture(work.capture_request.clone()).await?;
-            if !is_browser(before.active_window.as_ref()) {
+            if !is_browser(before.active_window.as_ref())
+                && before
+                    .active_window
+                    .as_ref()
+                    .and_then(|w| work.desktop.browser_tabs(w))
+                    .is_none()
+            {
                 return Ok(ResultMsg::Failed(
                     "Focused window is no longer a browser".into(),
                 ));
+            }
+            if work.desktop.capture_backend() == Some("Win32")
+                && chord.join("+").eq_ignore_ascii_case("ctrl+t")
+            {
+                crate::debug::event("Targeting", "Validated browser shortcut Ctrl+T");
+                return work.execute(Update::Ready(Action::Key { chord })).await;
             }
             work.apply(before.observation_id, Primitive::Key { chord })
                 .await?
@@ -144,7 +156,14 @@ pub(super) fn parse(text: &str) -> Option<Update> {
 }
 
 pub(super) fn parse_browser(text: &str, active_window: Option<&WindowInfo>) -> Option<Update> {
-    if text.trim().chars().count() > 80 || !is_browser(active_window) {
+    if !is_browser(active_window) {
+        return None;
+    }
+    browser_shortcut(text)
+}
+
+pub(super) fn browser_shortcut(text: &str) -> Option<Update> {
+    if text.trim().chars().count() > 80 {
         return None;
     }
     let phrase = text
@@ -155,6 +174,12 @@ pub(super) fn parse_browser(text: &str, active_window: Option<&WindowInfo>) -> O
     let mac = cfg!(target_os = "macos");
     let modifier = if mac { "Cmd" } else { "Ctrl" };
     let keys: &[&str] = match phrase.trim_end_matches(['.', '!', '。', '！']) {
+        "focus address bar" | "focus the address bar" | "address bar" => &[modifier, "l"],
+        "new tab"
+        | "open new tab"
+        | "open a new tab"
+        | "open another tab"
+        | "open another new tab" => &[modifier, "t"],
         "next tab" | "下一个标签页" => &["Ctrl", "Tab"],
         "previous tab" | "prev tab" | "上一个标签页" => &["Ctrl", "Shift", "Tab"],
         "select all" | "全选" => &[modifier, "a"],
@@ -218,7 +243,7 @@ fn scroll_delta(phrase: &str) -> Option<i32> {
     }
 }
 
-fn is_browser(window: Option<&WindowInfo>) -> bool {
+pub(super) fn is_browser(window: Option<&WindowInfo>) -> bool {
     const NAMES: &[&str] = &[
         "firefox", "chrome", "chromium", "brave", "safari", "vivaldi", "opera",
     ];
@@ -445,7 +470,22 @@ mod tests {
             app: Some("Firefox".into()),
             bounds: None,
         };
+        assert_eq!(
+            parse_browser("Open a new tab.", Some(&window)),
+            Some(Update::Ready(Action::Key {
+                chord: vec![
+                    if cfg!(target_os = "macos") {
+                        "Cmd"
+                    } else {
+                        "Ctrl"
+                    }
+                    .into(),
+                    "t".into()
+                ],
+            }))
+        );
         for text in [
+            "open a new tab and search",
             "select all and press delete",
             "find foo",
             "全选然后删除",
@@ -458,7 +498,7 @@ mod tests {
             parse_browser("全选", Some(&window))
         );
         window.app = Some("Editor".into());
-        for text in ["select all", "刷新", "back", "forward", "查找"] {
+        for text in ["new tab", "select all", "刷新", "back", "forward", "查找"] {
             assert_eq!(parse_browser(text, Some(&window)), None);
             assert_eq!(parse_browser(text, None), None);
         }

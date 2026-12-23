@@ -10,6 +10,36 @@ use crate::{
 
 use super::*;
 
+fn new_active_tab(
+    before: &crate::desktop::BrowserTabs,
+    after: &crate::desktop::BrowserTabs,
+) -> bool {
+    after.ids.len() == before.ids.len() + 1
+        && after.ids.contains(&after.active)
+        && !before.ids.contains(&after.active)
+        && before.ids.iter().all(|id| after.ids.contains(id))
+}
+
+#[test]
+fn new_tab_requires_an_added_active_id() {
+    use crate::desktop::BrowserTabs;
+    let tabs = |active, ids: &[u32]| BrowserTabs {
+        active,
+        ids: ids.to_vec(),
+    };
+    let before = tabs(2, &[1, 2]);
+    assert!(new_active_tab(&before, &tabs(3, &[1, 3, 2])));
+    for after in [
+        tabs(1, &[1, 2]),
+        tabs(2, &[1, 2, 3]),
+        tabs(3, &[1, 3]),
+        tabs(3, &[1, 3, 4]),
+        tabs(4, &[1, 2, 3]),
+    ] {
+        assert!(!new_active_tab(&before, &after));
+    }
+}
+
 fn matching_center(
     screen: Rect,
     point: NormPoint,
@@ -46,6 +76,7 @@ fn dual_click_requires_agreement_on_the_observed_screen() {
 }
 
 pub(super) struct Work {
+    pub original: Arc<str>,
     pub ctx: Ctx,
     pub desktop: Arc<dyn DesktopBackend>,
     pub verify: Arc<dyn Verify>,
@@ -210,6 +241,74 @@ impl Work {
             *before = fresh;
         }
         let mut goal = goal;
+        if self.desktop.capture_backend() == Some("Win32") {
+            let request = goal;
+            // Rebuild coordinates at most once, only for an unchanged window identity
+            // and a geometry rejection before the driver dispatched any input.
+            for attempt in 0..2 {
+                let mut goal = request.clone();
+                let (action, targets) = match &mut goal {
+                    MotorGoal::Click { query, .. } => ("click", vec![query]),
+                    MotorGoal::Locate { query } => ("inspect", vec![query]),
+                    MotorGoal::Move { query } => ("hover", vec![query]),
+                    MotorGoal::Drag { from, to } => ("drag", vec![from, to]),
+                    MotorGoal::Scroll { target, .. } => ("scroll", vec![target]),
+                };
+                for target in targets {
+                    self.overlay.activity("Finding control");
+                    let result = match crate::resolver::describe(target, &self.original) {
+                        Ok(description) => {
+                            crate::resolver::resolve(
+                                &self.ctx,
+                                crate::resolver::TargetRequest {
+                                    action,
+                                    original: &self.original,
+                                    target: description,
+                                    observation: before,
+                                },
+                                |status| self.overlay.activity(status),
+                            )
+                            .await
+                        }
+                        Err(e) => Err(e),
+                    };
+                    let resolved = match result {
+                        Ok(r) => r,
+                        Err(e) => {
+                            self.overlay.activity("Waiting for clarification");
+                            crate::debug::event("Targeting", e.message());
+                            return Ok(Err(format!("Resolution stopped. {}", e.message())));
+                        }
+                    };
+                    let (x, y) = resolved.candidate.physical;
+                    *target = Target::Point(NormPoint::from_pixel(resolved.bounds, x, y)?);
+                }
+                self.overlay.activity(if action == "click" {
+                    "Clicking"
+                } else {
+                    "Checking focus"
+                });
+                match self.drive(before, goal).await {
+                    Err(ControlError::Desktop(DesktopError::TargetRejected("window_moved")))
+                        if attempt == 0 && !reviewed =>
+                    {
+                        let fresh = self.capture(self.capture_request.clone()).await?;
+                        if !crate::resolver::validation::may_relocate(before, &fresh) {
+                            return Ok(Err(
+                                "Resolution stopped. Window or display identity changed.".into(),
+                            ));
+                        }
+                        crate::debug::event(
+                            "Recovery",
+                            "Window moved before input. Resolving once on a fresh observation.",
+                        );
+                        *before = fresh;
+                    }
+                    result => return result.map(Ok),
+                }
+            }
+            return Ok(Err("Resolution stopped. Window did not settle.".into()));
+        }
         if let MotorGoal::Click { query, .. } = &mut goal
             && let Target::LabeledPoint {
                 query: label,
@@ -293,7 +392,23 @@ impl Work {
     }
 
     pub async fn execute(&mut self, update: Update) -> Result<ResultMsg, ControlError> {
-        telemetry::scope_motion(self.execute_inner(update)).await
+        let inspect = matches!(&update, Update::Ready(Action::Inspect { .. }));
+        let answer = telemetry::scope_motion(self.execute_inner(update)).await;
+        let outcome = match &answer {
+            Ok(ResultMsg::Verified(e)) => format!("{:?}", e.verdict),
+            Ok(ResultMsg::Executed { .. }) if inspect => {
+                "Inspection complete. No desktop input.".into()
+            }
+            Ok(ResultMsg::Executed { .. }) => "Dispatched, outcome unverified".into(),
+            Ok(ResultMsg::Failed(reason)) => format!("Failed {reason}"),
+            Err(ControlError::Desktop(DesktopError::PartialDispatch(_))) => {
+                "partial_dispatch".into()
+            }
+            Err(_) => "Execution failed".into(),
+            _ => "Rejected".into(),
+        };
+        crate::debug::event("Outcome", &outcome);
+        answer
     }
 
     async fn execute_inner(&mut self, update: Update) -> Result<ResultMsg, ControlError> {
@@ -382,6 +497,31 @@ impl Work {
         } else {
             None
         };
+        let requested = if self.desktop.capture_backend() == Some("Win32") {
+            match &update {
+                Update::Ready(Action::Click { target, .. }) => {
+                    crate::resolver::describe(target, &self.original).ok()
+                }
+                Update::Ready(Action::Key { chord })
+                    if chord.join("+").eq_ignore_ascii_case("ctrl+t") =>
+                {
+                    Some(crate::resolver::Description {
+                        label: "New tab".into(),
+                        role: "button".into(),
+                        expected_effect: "An additional browser tab opens".into(),
+                        ..Default::default()
+                    })
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let host_before = requested
+            .as_ref()
+            .filter(|d| d.label.eq_ignore_ascii_case("new tab") && d.role == "button")
+            .and_then(|_| before.active_window.as_ref())
+            .and_then(|window| self.desktop.browser_tabs(window));
         let mut predicate = None;
         let mut grounded = false;
         let mut effect = String::new();
@@ -449,6 +589,17 @@ impl Work {
                 }
             }
             Update::Ready(Action::Key { chord }) => {
+                if self.desktop.capture_backend() == Some("Win32")
+                    && chord.join("+").eq_ignore_ascii_case("ctrl+t")
+                {
+                    let text = self.original.to_ascii_lowercase();
+                    if text.split_whitespace().any(|word| word == "click")
+                        || (host_before.is_none()
+                            && !super::instant::is_browser(before.active_window.as_ref()))
+                    {
+                        return Ok(ResultMsg::Failed("Resolution stopped. Use the named New tab button for an explicit click or verify browser focus.".into()));
+                    }
+                }
                 self.apply(id, Primitive::Key { chord }).await?
             }
             Update::Ready(Action::Text(text)) => self.apply(id, Primitive::Text(text)).await?,
@@ -504,13 +655,23 @@ impl Work {
                 elapsed: started_at.elapsed(),
             }));
         }
+        if let Some(d) = &requested {
+            effect = if d.expected_effect.trim().is_empty() {
+                format!(
+                    "The requested {} {} {} has activated. Require an observable state change.",
+                    d.role, d.label, d.description
+                )
+            } else {
+                d.expected_effect.clone()
+            };
+        }
         if effect.is_empty() {
             let grounding =
                 grounded.then(|| receipt.started_at.saturating_duration_since(started_at));
             return Ok(executed(receipt, grounding));
         }
         let settle = if crate::performance::current().is_some()
-            && effect == "The requested target was clicked."
+            && (requested.is_some() || effect == "The requested target was clicked.")
         {
             150
         } else {
@@ -522,6 +683,36 @@ impl Work {
             Err(failure) => return Ok(failure),
         };
         let observation_id = after.observation_id;
+        let local = if let Some(previous) = host_before {
+            let added = before.source == after.source
+                && before.observation_id != after.observation_id
+                && before
+                    .active_window
+                    .as_ref()
+                    .zip(after.active_window.as_ref())
+                    .is_some_and(|(old, new)| {
+                        old.id == new.id
+                            && old.app == new.app
+                            && self
+                                .desktop
+                                .browser_tabs(new)
+                                .is_some_and(|tabs| new_active_tab(&previous, &tabs))
+                    });
+            Some(if added {
+                Verdict::Confirmed {
+                    reason: "An additional tab is active in the same browser window.".into(),
+                }
+            } else {
+                Verdict::Uncertain { reason: "Could not verify a new active tab in the original browser window. Do not repeat.".into() }
+            })
+        } else if let Some(d) = &requested {
+            let result =
+                crate::resolver::outcome::verify(&before, &after, d, self.ctx.generation_id);
+            self.wait(async { Ok::<_, ControlError>(result.await) })
+                .await?
+        } else {
+            None
+        };
         let check = Check {
             before,
             after,
@@ -542,9 +733,29 @@ impl Work {
             );
         }
         let checking = std::time::Instant::now();
-        let verdict = self
-            .wait(self.verify.assess(self.ctx.clone(), check))
-            .await?;
+        let verdict = if let Some(verdict) = local {
+            verdict
+        } else if requested.as_ref().is_some_and(|d| d.role == "editor text") {
+            // A screenshot cannot prove that a collapsed caret is on the
+            // requested line. Keep subsequent keyboard commands gated.
+            Verdict::Uncertain {
+                    reason: "Could not verify the caret on the requested line. Do not edit or repeat the click.".into(),
+                }
+        } else {
+            match self.wait(self.verify.assess(self.ctx.clone(), check)).await {
+                Ok(v) => v,
+                Err(ControlError::Model(ModelError::Unavailable(_) | ModelError::Transport(_)))
+                    if requested.is_some() =>
+                {
+                    Verdict::Uncertain {
+                        reason: "Verification service unavailable after input. Do not repeat."
+                            .into(),
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+        };
+        crate::debug::event("Verification", &format!("{verdict:?}"));
         crate::debug::time("Verifier only", checking.elapsed());
         crate::debug::action_complete();
         Ok(ResultMsg::Verified(Evidence {

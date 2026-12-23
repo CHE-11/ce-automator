@@ -2,7 +2,7 @@ import { LogicalSize } from "@tauri-apps/api/dpi";
 import { emit, emitTo, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { DeskDriveDebugFeed, DeskDriveKeyInput, DeskDriveKeyStatus } from "@type/browser";
-import type { DeskDriveAction, DeskDriveMicResult, DeskDriveMicUpdate, DeskDriveSession } from "@type/browser";
+import type { DeskDriveIconResult, DeskDriveTargeting, DeskDriveTargetingStatus, DeskDriveAction, DeskDriveMicResult, DeskDriveMicUpdate, DeskDriveSession } from "@type/browser";
 
 export function deskDriveDebug(action: "read" | "start" | "stop" | "clear", revision?: number) {
   return invoke<DeskDriveDebugFeed | null>("desk_drive_debug", { action, revision });
@@ -26,6 +26,28 @@ export function saveDeskDriveKey(input: DeskDriveKeyInput) {
 
 export function removeDeskDriveKey(slot: string) {
   return invoke<void>("remove_desk_drive_key", { slot });
+}
+
+// Serialize HUD previews so a late window lookup cannot overwrite a leave or dismissal.
+let previewQueue = Promise.resolve();
+let previewRevision = 0;
+export function previewDeskDriveSource(id: number | undefined, key: string) {
+  const revision = ++previewRevision;
+  previewQueue = previewQueue.then(async () => {
+    if (revision === previewRevision) await deskDrive("previewSource", id, key);
+  }).catch(() => undefined);
+}
+
+export function deskDriveTargetingStatus() {
+  return invoke<DeskDriveTargetingStatus>("desk_drive", { action: "targetingStatus" });
+}
+
+export function testDeskDriveGrounding(profile: DeskDriveTargeting) {
+  return invoke<void>("desk_drive", { action: "testGrounding", value: JSON.stringify(profile) });
+}
+
+export function benchmarkDeskDriveGrounding(profile: DeskDriveTargeting) {
+  return invoke<DeskDriveIconResult[]>("desk_drive", { action: "benchmarkGrounding", value: JSON.stringify(profile) });
 }
 
 export function deskDrive<A extends DeskDriveAction>(action: A, id?: number, value?: string) {

@@ -213,3 +213,126 @@ async fn native_control_round_trip() {
         () = pump => unreachable!(),
     }
 }
+
+// Exercise the provider filter even on a build host with no interactive
+// foreground desktop. This does not relax the resolver's foreground check.
+#[tokio::test]
+#[ignore = "requires Windows UI Automation"]
+async fn native_tree_role_filter() {
+    check_role_filter(false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires Windows UI Automation"]
+async fn native_description_field() {
+    check_role_filter(true).await;
+}
+
+async fn check_role_filter(field: bool) {
+    use windows::Win32::{System::Com::*, UI::Accessibility::*};
+    // SAFETY: all handles belong to this disposable test window.
+    let window = unsafe {
+        let window = Window(CreateWindowExW(
+            0,
+            w!("STATIC"),
+            w!("Resolver fixture"),
+            WS_OVERLAPPEDWINDOW,
+            0,
+            0,
+            500,
+            200,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            null_mut(),
+        ));
+        assert!(!window.0.is_null());
+        for i in 0..605 {
+            let (class, name) = if field && i == 604 {
+                (w!("EDIT"), w!(""))
+            } else if field && i == 603 {
+                (w!("STATIC"), w!("Description:"))
+            } else if i == 604 {
+                (w!("BUTTON"), w!("Try again"))
+            } else {
+                (w!("STATIC"), w!("Note"))
+            };
+            let child = CreateWindowExW(
+                0,
+                class,
+                name,
+                WS_CHILD | WS_VISIBLE,
+                if field && i == 604 { 125 } else { 0 },
+                if field && i >= 603 { 108 } else { 0 },
+                110,
+                24,
+                window.0,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+            );
+            assert!(!child.is_null());
+        }
+        ShowWindow(window.0, SW_SHOWNOACTIVATE);
+        window
+    };
+    let handle = window.0 as isize;
+    let worker = tokio::task::spawn_blocking(move || {
+        // SAFETY: COM objects are confined to this initialized MTA worker.
+        unsafe {
+            CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
+            let result = (|| {
+                let api = CoCreateInstance::<_, IUIAutomation>(
+                    &CUIAutomation,
+                    None,
+                    CLSCTX_INPROC_SERVER,
+                )
+                .ok()?;
+                let root = api
+                    .ElementFromHandle(windows::Win32::Foundation::HWND(handle as _))
+                    .ok()?;
+                let start = std::time::Instant::now();
+                let role = if field { "text field" } else { "button" };
+                let hits = super::controls(&api, &root, role)?;
+                if field {
+                    assert!(matches!(&hits, super::Controls::Classic(_)));
+                }
+                let count = hits.len()?;
+                // The frame can expose its own Minimize, Maximize and Close controls.
+                let mut matches = 0;
+                for index in 0..count {
+                    let control = hits.get(index)?;
+                    let name = control.CurrentName().ok()?.to_string();
+                    let query = if field { "description" } else { "Try again" };
+                    if super::rank(&name, "", query).is_some() {
+                        matches += 1
+                    }
+                }
+                println!(
+                    "UIA {role} search across 605 children {:?}",
+                    start.elapsed()
+                );
+                Some(matches)
+            })();
+            CoUninitialize();
+            result
+        }
+    });
+    let pump = async {
+        loop {
+            // SAFETY: pump messages on the window's owning thread.
+            unsafe {
+                let mut msg = MSG::default();
+                while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::select! {
+        result=worker=>assert_eq!(result.unwrap(),Some(1)),
+        ()=pump=>unreachable!(),
+    }
+}

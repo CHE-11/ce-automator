@@ -31,8 +31,12 @@ const TEXT_CHAR_GAP: std::time::Duration = std::time::Duration::from_millis(15);
 
 #[derive(Clone)]
 pub struct Win32Desktop {
+    pub tab_snapshot: Option<Arc<dyn Fn(isize) -> Option<super::BrowserTabs> + Send + Sync>>,
+    pub push_to_talk: Option<crate::control::PushToTalk>,
     core: Arc<DesktopCore>,
     display: Arc<std::sync::Mutex<DisplayChoice>>,
+    // Only the focus overlay reads this. Capture and input always use display.
+    hover: Arc<std::sync::Mutex<Option<DisplayChoice>>>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -93,6 +97,54 @@ fn backend(error: io::Error) -> DesktopError {
 
 type Entry = (DisplayChoice, String);
 
+fn picker_window(title: &str) -> bool {
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    !title.is_empty()
+        && ![
+            "Windows Input Experience",
+            "Realtek Audio Console",
+            "Realtek(R) Audio Console",
+            "Realtek® Audio Console",
+        ]
+        .iter()
+        .any(|name| title.eq_ignore_ascii_case(name))
+}
+
+#[test]
+fn picker_excludes_system_surfaces_without_hiding_documents() {
+    assert!(!picker_window(" Windows Input Experience "));
+    assert!(!picker_window("REALTEK  Audio Console"));
+    assert!(!picker_window("Realtek(R) Audio Console"));
+    assert!(picker_window("Realtek Audio Console - Help - Firefox"));
+    assert!(picker_window("Steps Recorder"));
+}
+
+#[test]
+fn picker_preview_does_not_switch_capture() {
+    let desktop = Win32Desktop {
+        tab_snapshot: None,
+        push_to_talk: None,
+        core: Arc::default(),
+        display: Default::default(),
+        hover: Default::default(),
+    };
+    let selected = DisplayChoice::Current;
+    desktop.choose(selected);
+    let screen = desktop.screens().unwrap()[0].clone();
+    let key = format!("monitor:{}:{:?}", screen.id, screen.bounds);
+    desktop.preview_source(&key);
+    let preview = desktop.hovered_source().unwrap();
+    assert_eq!(desktop.focus_bounds(preview), Some(screen.bounds));
+    assert_eq!(desktop.choice(), selected);
+    desktop.preview_source("all");
+    assert_eq!(desktop.hovered_source(), Some(DisplayChoice::All));
+    desktop.preview_source("");
+    assert_eq!(desktop.hovered_source(), None);
+    desktop.preview_source("window:0:0");
+    assert_eq!(desktop.hovered_source(), None);
+    assert_eq!(desktop.choice(), selected);
+}
+
 unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> i32 {
     // EnumWindows calls synchronously with the list borrowed by visible_windows().
     unsafe {
@@ -107,6 +159,9 @@ unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> i32 {
             let n = GetWindowTextW(hwnd, name.as_mut_ptr(), 256);
             if n > 0 {
                 let title = String::from_utf16_lossy(&name[..n as usize]);
+                if !picker_window(&title) {
+                    return 1;
+                }
                 (&mut *(data as *mut Vec<Entry>))
                     .push((DisplayChoice::Window(hwnd as isize, pid), title));
             }
@@ -159,13 +214,31 @@ impl Win32Desktop {
             .collect())
     }
 
-    pub fn select_source(&self, key: &str) -> Result<(), DesktopError> {
+    fn resolve_source(&self, key: &str) -> Result<DisplayChoice, DesktopError> {
         // Re-enumerate so stale menu entries cannot select arbitrary handles or bounds.
-        let (_, _, choice) = self
-            .sources()?
+        self.sources()?
             .into_iter()
             .find(|(id, _, _)| id == key)
-            .ok_or_else(|| DesktopError::Unavailable("Capture source unavailable".into()))?;
+            .map(|(_, _, choice)| choice)
+            .ok_or_else(|| DesktopError::Unavailable("Capture source unavailable".into()))
+    }
+
+    pub fn preview_source(&self, key: &str) {
+        let choice = if key.is_empty() {
+            None
+        } else {
+            self.resolve_source(key).ok()
+        };
+        *self.hover.lock().unwrap() = choice;
+    }
+
+    pub(crate) fn hovered_source(&self) -> Option<DisplayChoice> {
+        *self.hover.lock().unwrap()
+    }
+
+    pub fn select_source(&self, key: &str) -> Result<(), DesktopError> {
+        let choice = self.resolve_source(key)?;
+        self.preview_source("");
         self.choose(choice);
         if let DisplayChoice::Window(hwnd, _) = choice {
             unsafe { SetForegroundWindow(hwnd as HWND) };
@@ -174,8 +247,11 @@ impl Win32Desktop {
     }
     pub fn new() -> Result<Self, DesktopError> {
         let desktop = Self {
+            tab_snapshot: None,
+            push_to_talk: None,
             core: Arc::default(),
             display: Default::default(),
+            hover: Default::default(),
         };
         desktop.monitors()?;
         // Probe the actual input desktop. A service may have display metrics
@@ -208,11 +284,10 @@ impl Win32Desktop {
         self.monitors()
     }
 
-    pub(crate) fn focus_bounds(&self) -> Option<Rect> {
+    pub(crate) fn focus_bounds(&self, choice: DisplayChoice) -> Option<Rect> {
         use windows_sys::Win32::Graphics::Dwm::{
             DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
         };
-        let choice = self.choice();
         match choice {
             DisplayChoice::Settings if !matches!(crate::performance::current()?.region, 1 | 2) => {
                 return None;
@@ -221,7 +296,7 @@ impl Win32Desktop {
             _ => {}
         }
         // Validate ownership, visibility and monitor availability before drawing.
-        let bounds = self.preview()?;
+        let bounds = self.preview_choice(choice)?;
         if let DisplayChoice::Window(id, _) = choice {
             // GetWindowRect also includes the invisible resize margins.
             let mut frame = RECT::default();
@@ -241,12 +316,58 @@ impl Win32Desktop {
     }
 
     pub(crate) fn preview(&self) -> Option<Rect> {
+        self.preview_choice(self.choice())
+    }
+
+    fn preview_choice(&self, choice: DisplayChoice) -> Option<Rect> {
         let monitors = self.monitors().ok()?;
         let bounds = CoordinateMapper::new(monitors.clone())
             .ok()?
             .bounds(None)
             .ok()?;
-        self.capture_bounds(&monitors, bounds).ok()
+        self.bounds_for(choice, &monitors, bounds).ok()
+    }
+
+    fn bounds_for(
+        &self,
+        choice: DisplayChoice,
+        monitors: &[MonitorInfo],
+        bounds: Rect,
+    ) -> Result<Rect, DesktopError> {
+        use DisplayChoice::*;
+        let _pixels = PhysicalPixels::enter().map_err(backend)?;
+        match choice {
+            Settings => driver::area(
+                self,
+                monitors,
+                bounds,
+                crate::performance::current().map_or(0, |p| p.region),
+            ),
+            All => Ok(bounds),
+            Current => driver::area(self, monitors, bounds, 1),
+            Monitor(rect) => monitors
+                .iter()
+                .find(|m| m.bounds == rect)
+                .map(|m| m.bounds)
+                .ok_or_else(|| DesktopError::Unavailable("Selected screen unavailable".into())),
+            Area(rect) => driver::clip(rect, bounds),
+            Window(id, pid) => unsafe {
+                let hwnd = id as HWND;
+                let mut owner = 0;
+                let mut raw = RECT::default();
+                if GetWindowThreadProcessId(hwnd, &mut owner) == 0
+                    || owner != pid
+                    || IsWindowVisible(hwnd) == 0
+                    || IsIconic(hwnd) != 0
+                    || GetWindowRect(hwnd, &mut raw) == 0
+                {
+                    return Err(DesktopError::Unavailable(
+                        "Selected window unavailable".into(),
+                    ));
+                }
+                driver::clip(rect(raw), bounds)
+            },
+        }
     }
 }
 
@@ -331,6 +452,25 @@ fn probe_exclusion() -> bool {
 }
 
 impl Driver for Win32Desktop {
+    fn host_tabs(&self, window: &WindowInfo) -> Option<super::BrowserTabs> {
+        let snapshot = self.tab_snapshot.as_ref()?;
+        // SAFETY: borrow the current HWND only for identity checks. Never
+        // recognize another program by its title or shared window class.
+        unsafe {
+            let hwnd = GetForegroundWindow();
+            let mut pid = 0;
+            if hwnd.is_null()
+                || format!("{hwnd:p}") != window.id
+                || GetWindowThreadProcessId(hwnd, &mut pid) == 0
+                || pid != std::process::id()
+            {
+                return None;
+            }
+            let tabs = snapshot(hwnd as isize)?;
+            (GetForegroundWindow() == hwnd).then_some(tabs)
+        }
+    }
+
     fn capture_backend(&self) -> Option<&'static str> {
         Some("Win32")
     }
@@ -347,40 +487,7 @@ impl Driver for Win32Desktop {
     }
 
     fn capture_bounds(&self, monitors: &[MonitorInfo], bounds: Rect) -> Result<Rect, DesktopError> {
-        use DisplayChoice::*;
-        let _pixels = PhysicalPixels::enter().map_err(backend)?;
-        match self.choice() {
-            Settings => driver::area(
-                self,
-                monitors,
-                bounds,
-                crate::performance::current().map_or(0, |p| p.region),
-            ),
-            All => Ok(bounds),
-            Current => driver::area(self, monitors, bounds, 1),
-            Monitor(rect) => monitors
-                .iter()
-                .find(|m| m.bounds == rect)
-                .map(|m| m.bounds)
-                .ok_or_else(|| DesktopError::Unavailable("Selected screen unavailable".into())),
-            Area(rect) => driver::clip(rect, bounds),
-            Window(id, pid) => unsafe {
-                let hwnd = id as HWND;
-                let mut owner = 0;
-                let mut raw = RECT::default();
-                if GetWindowThreadProcessId(hwnd, &mut owner) == 0
-                    || owner != pid
-                    || IsWindowVisible(hwnd) == 0
-                    || IsIconic(hwnd) != 0
-                    || GetWindowRect(hwnd, &mut raw) == 0
-                {
-                    return Err(DesktopError::Unavailable(
-                        "Selected window unavailable".into(),
-                    ));
-                }
-                driver::clip(rect(raw), bounds)
-            },
-        }
+        self.bounds_for(self.choice(), monitors, bounds)
     }
 
     fn target_current(&self) -> bool {
@@ -518,7 +625,7 @@ impl Driver for Win32Desktop {
     }
 
     fn input_events(&self) -> BoxStream<'static, Result<InputEvent, DesktopError>> {
-        input::events()
+        input::events(self.push_to_talk.clone())
     }
 
     fn caps(&self) -> Capabilities {

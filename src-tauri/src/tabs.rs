@@ -8254,6 +8254,20 @@ pub fn active_in(app: &AppHandle, window: &str) -> Option<u32> {
     guard.active_of(window)
 }
 
+/// Read the active ID and the visible strip together, without copying page data.
+pub(crate) fn strip_state(app: &AppHandle, window: &str) -> Option<(u32, Vec<u32>)> {
+    let state = app.try_state::<Tabs>()?;
+    let guard = state.inner().0.try_lock().ok()?;
+    let active = guard.active_of(window)?;
+    let ids: Vec<_> = guard
+        .tabs
+        .iter()
+        .filter(|tab| tab.info.window == window && !tab.shelf)
+        .map(|tab| tab.info.id)
+        .collect();
+    ids.contains(&active).then_some((active, ids))
+}
+
 /// Page area insets in CSS pixels: top, left, right, bottom.
 /// Fullscreen is the whole window. `None` until the header has been measured, or while the
 /// tab list is busy.

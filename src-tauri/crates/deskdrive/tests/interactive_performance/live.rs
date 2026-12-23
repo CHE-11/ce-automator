@@ -8,6 +8,121 @@ use tokio_tungstenite::{WebSocketStream, accept_async, tungstenite::Message};
 type Socket = WebSocketStream<TcpStream>;
 
 #[tokio::test]
+async fn push_to_talk_transcript_keeps_the_delivered_click_frame() {
+    let _guard = SESSION.lock().await;
+    performance::Preferences::default().apply();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}", listener.local_addr().unwrap());
+    let profile = fixture::profile("gemini-live", Some(url));
+    let model = brain::build(&profile, Some("fixture")).unwrap();
+    for (push_to_talk, named_tab) in [(true, false), (false, false), (true, true)] {
+        let (tx, rx) = mpsc::unbounded();
+        let mut observation = fixture::observation(2);
+        let bounds = if named_tab {
+            deskdrive::desktop::Rect {
+                x: 0,
+                y: 0,
+                width: 2560,
+                height: 1080,
+            }
+        } else {
+            deskdrive::desktop::Rect {
+                x: 1044,
+                y: 0,
+                width: 1516,
+                height: 1039,
+            }
+        };
+        observation.bounds = bounds;
+        observation.frame = Arc::new(image::RgbaImage::new(bounds.width, bounds.height));
+        observation.captured_at -= Duration::from_secs(2);
+        let context = deskdrive::models::ConversationContext::new(Some(&observation), vec![]);
+        let mut events = model.open_session(
+            fixture::ctx(),
+            rx.boxed(),
+            Some(Default::default()),
+            context,
+        );
+        tx.unbounded_send(BrainInput::Audio(vec![2048; 1600]))
+            .unwrap();
+        tx.unbounded_send(BrainInput::Observation {
+            observation,
+            scene_revision: 2,
+        })
+        .unwrap();
+        if push_to_talk {
+            tx.unbounded_send(BrainInput::AudioEnd).unwrap();
+        }
+        let server = async {
+            let mut ws = handshake(&listener, json!({})).await;
+            let mut audio = false;
+            let mut video = false;
+            let mut ended = false;
+            while !audio || !video || (push_to_talk && !ended) {
+                let packet = receive(&mut ws).await;
+                let input = &packet["realtimeInput"];
+                audio |= input["audio"].is_object();
+                video |= input["video"].is_object();
+                ended |= input["audioStreamEnd"] == true;
+            }
+            send(
+                &mut ws,
+                json!({"serverContent":{"inputTranscription":{
+                    "text":if named_tab {"How about clicking the Steps Recorder tab?"} else {"Click a new tab."}, "finished":true
+                }}}),
+            )
+            .await;
+            send(
+                &mut ws,
+                json!({"toolCall":{"functionCalls":[{
+                    "name":"click","id":"tab","args":{"button":"left","count":1,
+                    "target":if named_tab {json!({"label":"Steps Recorder","role":"tab"})} else {json!({"label":"New tab","role":"button"})}}
+                }]}}),
+            )
+            .await;
+        };
+        let client = async {
+            assert!(matches!(
+                events.next().await.unwrap().unwrap(),
+                BrainEvent::LiveTranscript { finished: true, .. }
+            ));
+            if !push_to_talk {
+                assert_eq!(
+                    events.next().await.unwrap().unwrap(),
+                    BrainEvent::RefreshScreen
+                );
+            }
+            let event = events.next().await.unwrap().unwrap();
+            let BrainEvent::Update { envelope, update } = event else {
+                panic!("expected click against the delivered view, got {event:?}");
+            };
+            assert_eq!(envelope.observation_id, Some(2));
+            let Update::Ready(Action::Click {
+                target: deskdrive::models::Target::Semantic(d),
+                ..
+            }) = update
+            else {
+                panic!("expected one semantic click");
+            };
+            assert_eq!(
+                d.label,
+                if named_tab {
+                    "Steps Recorder"
+                } else {
+                    "New tab"
+                }
+            );
+            assert!(d.point.is_none());
+        };
+        tokio::time::timeout(Duration::from_secs(6), async {
+            tokio::join!(server, client)
+        })
+        .await
+        .unwrap();
+    }
+}
+
+#[tokio::test]
 async fn separate_gemini_speech_interrupts_before_handshake_and_keeps_audio() {
     use deskdrive::models::{SpeechEvent, speech};
     let _guard = SESSION.lock().await;

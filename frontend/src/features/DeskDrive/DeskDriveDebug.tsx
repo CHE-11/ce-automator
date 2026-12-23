@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { DeskDriveDebugFeed } from "@type/browser";
-import { deskDriveDebug, deskDriveDebugAudio } from "@/lib/browser-client";
+import { copyText, deskDriveDebug, deskDriveDebugAudio } from "@/lib/browser-client";
+import { cn } from "@/lib/cn";
+import { deskDriveDebugMarkdown } from "@/lib/deskDriveDebugMarkdown";
 import { DeskDriveDebugImage } from "./DeskDriveDebugImage";
 
 const button = "rounded-md border border-white/10 px-3 py-1.5 hover:bg-white/10 disabled:opacity-40";
@@ -21,7 +23,6 @@ export function DeskDriveDebug() {
   const [feed, setFeed] = useState<DeskDriveDebugFeed | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [selected, setSelected] = useState<{ id: number; version: number } | null>(null);
   const [all, setAll] = useState(false);
 
   function accept(next: DeskDriveDebugFeed | null) {
@@ -61,7 +62,7 @@ export function DeskDriveDebug() {
     finally { setBusy(false); }
   }
 
-  const rows = feed?.rows.filter(row => all || /^(You|Request|Provider response|Assistant|Transcript.*|.*Error|Tool|Vision|Queued|Delivered|Connection|Recovery|Context|Result|Targeting|Sent image|Voice|Speech input)$/i.test(row.kind));
+  const rows = feed?.rows.filter(row => all || /^(You|Request|Provider response|Assistant|Transcript.*|.*Error|Tool|Pointer|Vision|Queued|Delivered|Connection|Recovery|Context|Result|Targeting|Target|Stale|Validation|Input dispatch|Verification|Outcome|Action|Sent image|Voice|Speech input)$/i.test(row.kind));
   return <>
     <div id="desk-drive-debug-controls" className="flex flex-wrap items-center gap-2">
       <span id="desk-drive-debug-status" className={feed?.enabled ? "text-emerald-400" : "text-zinc-400"}>
@@ -81,16 +82,79 @@ export function DeskDriveDebug() {
     <p id="desk-drive-debug-note" className="text-xs leading-5 text-zinc-400">
       Capture stays on when you leave this page until you stop it or exit the app.
       Text, images and voice input sent to models may contain private data. The latest 100 events appear newest first.
-      Images and audio stay in memory until cleared or evicted.
+      Copied Markdown includes selected text and media details only. Shift-click a checkbox to select a range.
     </p>
     {error && <p id="desk-drive-debug-error" role="alert" className="text-red-300">{error}</p>}
     {feed && !rows?.length && <p id="desk-drive-debug-empty" className="py-6 text-center text-zinc-400">
       {feed.enabled ? "Waiting for DeskDrive activity…" : "Start capture, then send a command in a DeskDrive session."}
     </p>}
-    {rows?.map(row => {
+    {!!rows?.length && <DebugEvents rows={rows} copy={copyText} />}
+  </>;
+}
+
+export function DebugEvents({ rows, copy }: {
+  rows: DeskDriveDebugFeed["rows"];
+  copy: (markdown: string) => Promise<void>;
+}) {
+  const [selected, setSelected] = useState<{ id: number; version: number } | null>(null);
+  const [checked, setChecked] = useState(new Set<number>());
+  const anchor = useRef<number | null>(null);
+  const [copying, setCopying] = useState(false);
+  const [message, setMessage] = useState("");
+  const selection = rows.filter(row => checked.has(row.id));
+
+  useEffect(() => {
+    const visible = new Set(rows.map(row => row.id));
+    if (anchor.current !== null && !visible.has(anchor.current)) anchor.current = null;
+    setChecked(old => old.size === selection.length ? old : new Set(selection.map(row => row.id)));
+  }, [rows]);
+
+  function toggle(index: number, value: boolean, shift: boolean) {
+    const from = shift ? rows.findIndex(row => row.id === anchor.current) : -1;
+    const start = from === -1 ? index : from;
+    const next = new Set(checked);
+    for (let i = Math.min(start, index); i <= Math.max(start, index); i++) {
+      if (value) next.add(rows[i].id);
+      else next.delete(rows[i].id);
+    }
+    anchor.current = rows[index].id;
+    setChecked(next);
+    setMessage("");
+  }
+
+  async function copySelection() {
+    setCopying(true);
+    setMessage("");
+    try {
+      await copy(deskDriveDebugMarkdown(selection));
+      setMessage(`Copied ${selection.length} ${selection.length === 1 ? "event" : "events"}`);
+    } catch {
+      setMessage("Could not copy. Try again.");
+    } finally {
+      setCopying(false);
+    }
+  }
+
+  return <>
+    <div id="desk-drive-debug-selection" className="sticky top-0 z-10 flex flex-wrap items-center gap-3 rounded-lg border border-zinc-700 bg-zinc-900 p-2 text-xs shadow-md">
+      <button id="desk-drive-debug-select-all" type="button" className={button} onClick={() => {
+        anchor.current = null;
+        setChecked(new Set(selection.length === rows.length ? [] : rows.map(row => row.id)));
+        setMessage("");
+      }}>{selection.length === rows.length ? "Deselect all" : "Select all"}</button>
+      <span id="desk-drive-debug-count" className="tabular-nums">{selection.length} of {rows.length} selected</span>
+      <span id="desk-drive-debug-copy-status" role="status">{message}</span>
+      <button id="desk-drive-debug-copy" type="button" className="ml-auto rounded-md bg-[#675dcc] px-3 py-1.5 font-medium text-white hover:bg-[#786ee0] disabled:opacity-50"
+        disabled={!selection.length || copying} onClick={() => void copySelection()}>Copy as Markdown</button>
+    </div>
+    {rows.map((row, index) => {
       const id = "desk-drive-debug-" + row.id;
-      return <article id={id} key={row.id} className="min-w-0 overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950">
-        <header id={id + "-header"} className="flex flex-wrap gap-2 border-b border-zinc-800 px-3 py-2 text-xs text-zinc-400">
+      const active = checked.has(row.id);
+      return <article id={id} key={row.id} className={cn("min-w-0 overflow-hidden rounded-lg border bg-zinc-950", active ? "border-[#928aff]" : "border-zinc-800")}>
+        <header id={id + "-header"} className={cn("flex flex-wrap items-center gap-2 border-b border-zinc-800 px-3 py-2 text-xs text-zinc-400", active && "bg-[#675dcc]/15")}>
+          <input id={id + "-select"} type="checkbox" checked={active} aria-label={`Select ${row.kind} event ${row.id}`}
+            className="size-4 cursor-pointer accent-[#928aff]"
+            onChange={event => toggle(index, event.target.checked, (event.nativeEvent as MouseEvent).shiftKey)} />
           <strong id={id + "-kind"} className={row.kind === "Request" ? "text-[#b2b1ff]" : "text-emerald-300"}>{row.kind}</strong>
           {row.turn > 0 && <span id={id + "-turn"}>Turn {row.turn}</span>}
           {row.observation > 0 && <span id={id + "-frame"}>Frame {row.observation}{row.bounds && ` · ${row.bounds.width}×${row.bounds.height}`}</span>}
