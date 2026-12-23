@@ -79,7 +79,7 @@ fn explicit_bounds(query: &str) -> Option<Rect> {
 
 pub(crate) fn is_explicit(target: &Target) -> bool {
     match target {
-        Target::Point(_) => true,
+        Target::Point(_) | Target::LabeledPoint { .. } => true,
         Target::Query(query) => explicit_bounds(query).is_some(),
     }
 }
@@ -107,6 +107,7 @@ pub(crate) fn resolve_explicit(
     match target {
         Target::Point(p) if valid_point(*p) => Ok(Some((*p, None))),
         Target::Point(_) => Err(ModelError::Config("Invalid normalized point".into())),
+        Target::LabeledPoint { .. } => Err(ModelError::Config("Unresolved dual target".into())),
         Target::Query(query) => {
             let Some(bounds) = explicit_bounds(query) else {
                 return Ok(None);
@@ -164,6 +165,10 @@ impl Grounder {
 }
 
 impl Motor for Grounder {
+    fn is_direct(&self) -> bool {
+        self.0.is_none()
+    }
+
     fn run(
         &self,
         ctx: Ctx,

@@ -11,7 +11,9 @@ use tokio::sync::Mutex;
 
 use super::{
     Brain, BrainEvent, BrainInput, Ctx, Input, ModelError, Output, ProfileConfig, anthropic,
-    deepseek, media, ollama, openai_compat, tools,
+    deepseek,
+    displays::Display,
+    media, ollama, openai_compat, tools,
     transport::{Events, Records, Transport, invalid_response, output},
 };
 use crate::{
@@ -30,34 +32,12 @@ enum Protocol {
     Ollama,
 }
 
-#[tokio::test]
-async fn ultrawide_chat_keeps_aspect_and_respects_explicit_detail() {
-    use base64::{Engine, engine::general_purpose::STANDARD};
-    let chat = Protocol::OpenAI { effort: None };
-    assert_eq!(chat.image_limit(2560, 1600, Some(0)), 1024);
-    assert_eq!(chat.image_limit(2560, 1080, None), 1024);
-    assert_eq!(chat.image_limit(3440, 1440, Some(0)), 1536);
-    assert_eq!(chat.image_limit(2560, 1080, Some(1536)), 1536);
-    assert_eq!(chat.image_limit(2560, 1080, Some(768)), 768);
-    let limit = chat.image_limit(2560, 1080, Some(0));
-    let frame = Arc::new(image::RgbaImage::new(2560, 1080));
-    let encoded = media::jpeg(frame, limit).await.unwrap();
-    let bytes = STANDARD.decode(encoded).unwrap();
-    let rgb = image::load_from_memory(&bytes).unwrap().into_rgb8();
-    assert_eq!(rgb.dimensions(), (1280, 540));
-}
-
 impl Protocol {
-    fn image_limit(&self, width: u32, height: u32, resolution: Option<u16>) -> u32 {
+    fn image_limit(&self) -> u32 {
         if matches!(self, Self::DeepSeek(_)) {
-            return 512;
-        }
-        match resolution {
-            Some(n @ (768 | 1024 | 1536)) => u32::from(n),
-            // Keep small controls legible on wide screens. At 2560 × 1080
-            // this also selects the encoder's exact half-size RGB path.
-            Some(0) if width > height.saturating_mul(2) => (width / 2).clamp(1024, 1536),
-            _ => 1024,
+            512
+        } else {
+            1024
         }
     }
 
@@ -72,7 +52,11 @@ impl Protocol {
         let last = turn.last_mut().ok_or_else(invalid_response)?;
         let part = match self {
             Self::Ollama => {
-                last["images"] = json!([data]);
+                if let Some(images) = last["images"].as_array_mut() {
+                    images.push(Value::String(data));
+                } else {
+                    last["images"] = json!([data]);
+                }
                 return Ok(());
             }
             Self::Anthropic => json!({"type":"image","source":{
@@ -209,8 +193,7 @@ impl Transcript {
             self.finish_rule = FinishOnSuccess::Never;
             self.results.clear();
             self.generation = Some(generation);
-            self.scene.observation_id = None;
-            self.scene.revision = 0;
+            self.scene = tools::Scene::default();
         }
         Ok(())
     }
@@ -324,6 +307,7 @@ impl Chat {
     async fn complete(
         &self,
         messages: &[Value],
+        view: super::displays::View,
         turn: &[Value],
         events: &Events<BrainEvent>,
     ) -> Result<Reply, ModelError> {
@@ -340,7 +324,7 @@ impl Chat {
         {
             payload["reasoning_effort"] = json!(effort);
         }
-        let declarations = tools::chat_declarations(self.motor);
+        let declarations = tools::chat_declarations(self.motor, view);
         let request = match self.protocol {
             Protocol::Anthropic => anthropic::request(&self.transport, payload, declarations),
             _ => {
@@ -425,7 +409,7 @@ impl Chat {
         if has_new_image {
             crate::performance::count("Chat requests with screen input");
         }
-        let reply = self.complete(prior, &turn, events).await?;
+        let reply = self.complete(prior, scene.view, &turn, events).await?;
         let mut assistant = match self.protocol {
             Protocol::Anthropic => anthropic::assistant(&reply)?,
             Protocol::Ollama => ollama::assistant(&reply)?,
@@ -443,7 +427,7 @@ impl Chat {
             if call.id.is_empty() || calls[..index].iter().any(|prior| prior.id == call.id) {
                 return Err(invalid_response());
             }
-            let (update, finish) = tools::chat_update(&call.name, call.args()?)?;
+            let (update, finish) = tools::chat_update(&call.name, call.args()?, &scene)?;
             updates.push(update);
             if calls.len() == 1 {
                 finish_rule = finish;
@@ -478,6 +462,29 @@ impl Chat {
 }
 
 impl Brain for Chat {
+    fn open_session(
+        &self,
+        ctx: Ctx,
+        input: Input<BrainInput>,
+        _: Option<crate::models::LiveCheckpoint>,
+        context: crate::models::ConversationContext,
+    ) -> Output<BrainEvent> {
+        let messages = context.messages();
+        let transcript = Transcript {
+            completed: messages.len(),
+            messages,
+            ..Default::default()
+        };
+        let sessions = HashMap::from([(ctx.session_id.clone(), Arc::new(Mutex::new(transcript)))]);
+        let client = Self {
+            transcripts: Arc::new(TranscriptStore {
+                sessions: Mutex::new(sessions),
+            }),
+            ..self.clone()
+        };
+        client.open(ctx, input)
+    }
+
     fn open(&self, ctx: Ctx, input: Input<BrainInput>) -> Output<BrainEvent> {
         let client = self.clone();
         output(ctx.clone(), move |events| async move {
@@ -547,19 +554,21 @@ impl Brain for Chat {
                         }
                     }
                 }
-                let mut scene = history.scene;
+                let mut scene = history.scene.clone();
                 let has_new_image = screen.is_some();
                 if let Some((o, revision)) = screen.take() {
                     scene.observation_id = Some(o.observation_id);
                     scene.revision = revision;
-                    let limit = client.protocol.image_limit(
-                        o.frame.width(),
-                        o.frame.height(),
-                        crate::performance::current().map(|p| p.resolution),
-                    );
-                    let image = encoder.encode(o.frame, limit).await?;
+                    scene.view = super::displays::View::of(&o);
+                    scene.captured_at = Some(o.captured_at);
+                    scene.displays = Display::split(&o);
+                    let images = encoder
+                        .images(o.frame, &scene.displays, client.protocol.image_limit())
+                        .await?;
                     crate::debug::region(o.observation_id, o.bounds);
-                    client.protocol.attach_image(&mut turn, image)?;
+                    for image in images {
+                        client.protocol.attach_image(&mut turn, image)?;
+                    }
                 }
                 client
                     .respond(&ctx, &mut history, turn, scene, has_new_image, &events)

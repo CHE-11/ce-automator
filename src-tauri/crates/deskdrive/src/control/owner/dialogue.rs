@@ -46,6 +46,7 @@ impl BrainStep {
 
 pub(super) struct Dialogue {
     checkpoint: crate::models::LiveCheckpoint,
+    responding: bool,
     playback_started: bool,
     pub(super) sequence: Option<sequence::Sequence>,
     events: stream::Peekable<stream::Fuse<Output<BrainEvent>>>,
@@ -61,6 +62,14 @@ pub(super) struct Dialogue {
 }
 
 impl Dialogue {
+    pub(super) fn observe(&mut self, observation: Observation, scene_revision: u64) {
+        self.pending_feedback.push_back(BrainInput::Observation {
+            observation,
+            scene_revision,
+        });
+        self.flush_input();
+    }
+
     fn bind_turn(&self, envelope: &mut Envelope, status: &ControlStatus) {
         // The stream keeps its opening Ctx across interruptions. Rebind only
         // that stream's updates, retaining any explicit frame/scene checks.
@@ -166,6 +175,7 @@ impl Dialogue {
                     | BrainEvent::Update { .. }
                     | BrainEvent::Sequence(_)
             ) {
+                self.responding = true;
                 crate::performance::response();
             }
             if let BrainEvent::TextDelta(text) = &event {
@@ -208,7 +218,9 @@ impl Dialogue {
                         | BrainEvent::Update { .. }
                         | BrainEvent::TextDelta(_) => busy || !self.deferred.is_empty(),
                         BrainEvent::Audio(_) => reviewing || has_deferred_audio,
-                        BrainEvent::LiveTranscript { .. } => reviewing,
+                        BrainEvent::RefreshScreen
+                        | BrainEvent::Activity(_)
+                        | BrainEvent::LiveTranscript { .. } => reviewing,
                         BrainEvent::Finished | BrainEvent::Interrupted => false,
                     };
                     if defer {
@@ -319,6 +331,7 @@ impl Owner {
             self.prepare_brain(BrainInput::Text(text), reply);
             return;
         };
+        self.memory.prompt(&text, true);
         self.hud_command = Some(Arc::from(text));
         self.submit_instant(update, reply).await;
     }
@@ -344,6 +357,9 @@ impl Owner {
     }
 
     pub(super) fn prepare_brain(&mut self, input: BrainInput, reply: Option<Reply<()>>) {
+        if let BrainInput::Text(text) = &input {
+            self.memory.prompt(text, true);
+        }
         self.hud_command = match &input {
             BrainInput::Text(text) => Some(Arc::from(text.as_str())),
             _ => None,
@@ -381,6 +397,7 @@ impl Owner {
 
     pub(super) fn open_brain(&mut self, prompt: BrainInput) {
         let (input, mut rx) = mpsc::channel(128);
+        let responding = !matches!(prompt, BrainInput::Audio(_));
         let _ = input.try_send(prompt);
         if let Some(observation) = self.last.clone() {
             let _ = input.try_send(BrainInput::Observation {
@@ -393,15 +410,32 @@ impl Owner {
         let deadline = Instant::now() + self.config.model_timeout;
         let stream = stream::poll_fn(move |cx| rx.poll_recv(cx)).boxed();
         let checkpoint = self.replacement.take().unwrap_or_default();
-        let events = if self.models.capabilities.brain_audio_input
-            && crate::performance::current().is_some_and(|p| p.interrupt)
-        {
-            self.models.brain.open_live(ctx, stream, checkpoint.clone())
-        } else {
-            self.models.brain.open(ctx, stream)
-        };
+        let live = self.models.capabilities.brain_audio_input
+            && crate::performance::current().is_some_and(|p| p.interrupt);
+        let snapshot_start = std::time::Instant::now();
+        let context = self.memory.context(self.last.as_ref());
+        crate::debug::time("Context snapshot", snapshot_start.elapsed());
+        if crate::debug::enabled() {
+            let bytes = serde_json::to_vec(&context.history).map_or(0, |v| v.len());
+            crate::debug::event(
+                "Context",
+                &format!(
+                    "Session {} · generation {} · {} turns · {} bytes · {:?}",
+                    ctx.session_id,
+                    ctx.generation_id,
+                    context.history.len(),
+                    bytes,
+                    context.view
+                ),
+            );
+        }
+        let events =
+            self.models
+                .brain
+                .open_session(ctx, stream, live.then(|| checkpoint.clone()), context);
         self.dialogue = Some(Dialogue {
             checkpoint,
+            responding,
             playback_started: false,
             input,
             sequence: None,
@@ -450,6 +484,7 @@ impl Owner {
             brain.sequence = None;
             brain.pending_feedback.clear();
             brain.finishing = false;
+            brain.responding = false;
             brain.playback_started = false;
             if self.interrupt(Running).await.is_ok() {
                 brain.deadline = Instant::now() + self.config.model_timeout;
@@ -489,6 +524,18 @@ impl Owner {
         reply: Destination,
         mut result: Result<ResultMsg, ControlError>,
     ) {
+        if reply.command_id.is_some() {
+            if matches!(
+                result,
+                Ok(ResultMsg::Failed(_) | ResultMsg::Nack { .. }) | Err(_)
+            ) {
+                self.overlay.activity("Waiting for clarification");
+            }
+            self.memory.outcome(
+                &result,
+                self.last.as_ref().and_then(|o| o.active_window.as_ref()),
+            );
+        }
         if let Ok(ResultMsg::Executed { timings, .. }) = &mut result {
             timings.queued = reply.queued;
         }
@@ -496,8 +543,18 @@ impl Owner {
             crate::debug::event(
                 "Result",
                 &format!(
-                    "{} · {result:?}",
-                    reply.command_id.as_deref().unwrap_or("local")
+                    "{} · {}",
+                    reply.command_id.as_deref().unwrap_or("local"),
+                    match &result {
+                        Ok(ResultMsg::Failed(_)) | Err(_) => "failed",
+                        Ok(ResultMsg::Nack { .. }) => "rejected",
+                        Ok(ResultMsg::Verified(e)) => match e.verdict {
+                            Verdict::Confirmed { .. } => "verified",
+                            Verdict::Contradicted { .. } => "contradicted",
+                            Verdict::Uncertain { .. } => "uncertain",
+                        },
+                        Ok(ResultMsg::Executed { .. }) => "executed, awaiting verification",
+                    }
                 ),
             );
         }
@@ -517,10 +574,17 @@ impl Owner {
             && !brain.eof
             && !brain.input.is_closed()
         {
-            let result = match &result {
+            let mut result = match &result {
                 Ok(msg) => msg.clone(),
                 Err(error) => ResultMsg::Failed(error.to_string()),
             };
+            // A dispatch receipt identifies the source frame. For model feedback
+            // bind it to the actual post-action capture that follows in the queue.
+            if self.models.capabilities.brain_audio_input
+                && let (Some(o), ResultMsg::Executed { receipt, .. }) = (&self.last, &mut result)
+            {
+                receipt.observation_id = o.observation_id;
+            }
             let mut skipped = VecDeque::new();
             if brain
                 .sequence
@@ -654,16 +718,41 @@ impl Owner {
         };
         match event {
             BrainEvent::Sequence(_) => unreachable!(),
+            BrainEvent::Activity(label) => {
+                if label == "Waiting for clarification" {
+                    self.memory.needs_clarification();
+                }
+                self.overlay.activity(label)
+            }
+            BrainEvent::RefreshScreen => {
+                if self.job.is_none()
+                    && self.pending.is_none()
+                    && self.desktop.capabilities().capture
+                    && self
+                        .last
+                        .as_ref()
+                        .is_none_or(|o| o.captured_at.elapsed() >= Duration::from_millis(1500))
+                {
+                    self.overlay.activity("Refreshing screen");
+                    let mut work = self.work();
+                    self.job = Some(Box::pin(async move {
+                        let frame = work.capture(work.capture_request.clone()).await;
+                        (work, Completion::Refresh(frame))
+                    }));
+                }
+            }
             BrainEvent::LiveTranscript { text, finished } => {
                 if self.status.state != Running || self.speech.is_none() {
                     return;
                 }
                 // A partial phrase such as "stop" may still become dictation.
-                if finished && crate::performance::current().is_some_and(|p| p.commands)
+                if finished
+                    && crate::performance::current().is_some_and(|p| p.commands)
                     && let Some(command) = instant::voice(&text)
                 {
                     self.voice_command(command).await;
                 } else if !text.trim().is_empty() {
+                    self.memory.prompt(&text, finished);
                     self.overlay.live_transcript(&text);
                     if finished {
                         self.resume_prompt = None;
@@ -676,7 +765,33 @@ impl Owner {
                 update,
             } => {
                 if crate::debug::enabled() {
-                    crate::debug::event("Tool", &format!("{} · {update:?}", envelope.command_id));
+                    let method = match &update {
+                        Update::Ready(
+                            Action::Click { target, .. }
+                            | Action::Move { target }
+                            | Action::Scroll { target, .. },
+                        ) => match target {
+                            Target::Point(_) => "normalized point",
+                            Target::Query(_) => "named control",
+                            Target::LabeledPoint { .. } => "label and point",
+                        },
+                        Update::Ready(Action::Text(_)) => "type",
+                        Update::Ready(Action::Inspect { .. }) => "inspect",
+                        Update::Ready(Action::Key { .. }) => "key",
+                        Update::SemanticAction { .. } => "native action",
+                        _ => "desktop tool",
+                    };
+                    let age = self
+                        .last
+                        .as_ref()
+                        .map(|o| o.captured_at.elapsed().as_millis());
+                    crate::debug::event(
+                        "Tool",
+                        &format!(
+                            "{} · {method} · frame {:?} · age {age:?} ms",
+                            envelope.command_id, envelope.observation_id
+                        ),
+                    );
                 }
                 if let Some(brain) = &self.dialogue {
                     brain.bind_turn(&mut envelope, &self.status);
@@ -755,6 +870,7 @@ impl Owner {
                 self.barge_in().await
             }
             BrainEvent::TextDelta(text) => {
+                self.memory.reply(&text);
                 let _ = self.events.send(SessionEvent::Text(text));
             }
         }
@@ -807,6 +923,10 @@ impl Owner {
         if self.draining_audio() {
             return true;
         }
+        if self.memory.can_confirm() {
+            self.overlay.activity("Completed");
+        }
+        self.memory.finish(false);
         if self.dialogue.is_some() {
             // The recognizer owns the next utterance, even as the old turn ends.
             let microphone = self.speech.take();
@@ -923,6 +1043,10 @@ impl Owner {
                     self.command(format!("Review the current screen and continue only unfinished work. Do not repeat completed actions. Original request: {task}"),None).await;
                     return;
                 }
+                if self.memory.has_context() {
+                    self.command("Continue only unfinished work from our recent conversation. Check the current view and focus. Ask if unclear. Never repeat completed or uncertain actions.".into(),None).await;
+                    return;
+                }
                 "No suspended instruction"
             }
             Voice::Here => {
@@ -973,15 +1097,20 @@ impl Owner {
                     brain.finishing = true;
                     let _ = self.finish_if_idle().await;
                 }
-                if self.dialogue.as_ref().is_some_and(|b| !b.eof)
+                // A pause inside the user's sentence can rearm the detector.
+                // Only replace a live socket when there is a response to interrupt.
+                if self
+                    .dialogue
+                    .as_ref()
+                    .is_some_and(|b| !b.eof && b.responding)
                     && let Some(p) = crate::performance::current().filter(|p| p.interrupt)
                 {
                     let mic = self.speech.as_mut().unwrap();
                     let near = mic.echo.lock().unwrap().microphone(&pcm);
                     if near {
                         mic.recent.extend(&pcm);
-                        let keep =
-                            (usize::from(p.onset_ms.clamp(30, 300)) * 16).max(pcm.len()) + 1600;
+                        let keep = (usize::from(p.onset_ms.clamp(30, 300)) * 16).max(pcm.len())
+                            + SpeechOnset::PREROLL;
                         mic.recent.drain(..mic.recent.len().saturating_sub(keep));
                         if mic.detector.push(&pcm, p) {
                             let onset = mic.recent.drain(..).collect();
@@ -1021,7 +1150,13 @@ impl Owner {
                 let onset = if let Some(prefs) = crate::performance::current() {
                     // Keep the entire triggering packet, even when it includes
                     // the first word and extends beyond the pre-roll budget.
-                    let started = mic.initial.push(&pcm, prefs);
+                    // In adaptive mode, accept softer speech while idle. Keep the
+                    // full sensitivity threshold for interrupting active replies.
+                    let mut idle = prefs;
+                    if idle.adaptive {
+                        idle.sensitivity = idle.sensitivity * 2 / 3;
+                    }
+                    let started = mic.initial.push(&pcm, idle);
                     let buffer = &mut mic.onset.recent;
                     buffer.extend(pcm);
                     if !started {
@@ -1045,7 +1180,7 @@ impl Owner {
                     self.speech = microphone;
                 }
                 let mic = self.speech.as_mut().unwrap();
-                mic.detector.start_utterance();
+                mic.detector = Default::default();
                 mic.recent.clear();
                 crate::debug::speech_start();
                 crate::debug::turn("Voice · awaiting transcript");

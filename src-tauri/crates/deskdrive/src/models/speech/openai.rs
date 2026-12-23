@@ -286,20 +286,7 @@ fn multipart(boundary: &str, model: &str, pcm: &[i16], stream: bool) -> Vec<u8> 
         .bytes(),
     );
 
-    let size = (pcm.len() * 2) as u32;
-    bytes.extend(b"RIFF");
-    bytes.extend((36 + size).to_le_bytes());
-    bytes.extend(b"WAVEfmt ");
-    bytes.extend(16_u32.to_le_bytes());
-    bytes.extend(1_u16.to_le_bytes()); // PCM
-    bytes.extend(1_u16.to_le_bytes()); // mono
-    bytes.extend((RATE as u32).to_le_bytes());
-    bytes.extend((RATE as u32 * 2).to_le_bytes());
-    bytes.extend(2_u16.to_le_bytes());
-    bytes.extend(16_u16.to_le_bytes());
-    bytes.extend(b"data");
-    bytes.extend(size.to_le_bytes());
-    bytes.extend(pcm.iter().flat_map(|s| s.to_le_bytes()));
+    super::append_wav(&mut bytes, pcm, RATE as u32);
     bytes.extend(format!("\r\n--{boundary}--\r\n").bytes());
     bytes
 }

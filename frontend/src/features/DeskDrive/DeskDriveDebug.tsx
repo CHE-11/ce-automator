@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { DeskDriveDebugFeed } from "@type/browser";
-import { deskDriveDebug } from "@/lib/browser-client";
+import { deskDriveDebug, deskDriveDebugAudio } from "@/lib/browser-client";
 import { DeskDriveDebugImage } from "./DeskDriveDebugImage";
 
 const button = "rounded-md border border-white/10 px-3 py-1.5 hover:bg-white/10 disabled:opacity-40";
@@ -21,6 +21,7 @@ export function DeskDriveDebug() {
   const [feed, setFeed] = useState<DeskDriveDebugFeed | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [selected, setSelected] = useState<{ id: number; version: number } | null>(null);
   const [all, setAll] = useState(false);
 
   function accept(next: DeskDriveDebugFeed | null) {
@@ -60,7 +61,7 @@ export function DeskDriveDebug() {
     finally { setBusy(false); }
   }
 
-  const rows = feed?.rows.filter(row => all || /^(You|Request|Provider response|Assistant|Transcript.*|.*Error|Tool|Vision|Sent image)$/i.test(row.kind));
+  const rows = feed?.rows.filter(row => all || /^(You|Request|Provider response|Assistant|Transcript.*|.*Error|Tool|Vision|Queued|Delivered|Connection|Recovery|Context|Result|Targeting|Sent image|Voice|Speech input)$/i.test(row.kind));
   return <>
     <div id="desk-drive-debug-controls" className="flex flex-wrap items-center gap-2">
       <span id="desk-drive-debug-status" className={feed?.enabled ? "text-emerald-400" : "text-zinc-400"}>
@@ -79,8 +80,8 @@ export function DeskDriveDebug() {
     </div>
     <p id="desk-drive-debug-note" className="text-xs leading-5 text-zinc-400">
       Capture stays on when you leave this page until you stop it or exit the app.
-      Text and images sent to models may contain private data. The latest 100 events appear newest first.
-      Images stay in memory until cleared or evicted. Audio is excluded.
+      Text, images and voice input sent to models may contain private data. The latest 100 events appear newest first.
+      Images and audio stay in memory until cleared or evicted.
     </p>
     {error && <p id="desk-drive-debug-error" role="alert" className="text-red-300">{error}</p>}
     {feed && !rows?.length && <p id="desk-drive-debug-empty" className="py-6 text-center text-zinc-400">
@@ -91,15 +92,51 @@ export function DeskDriveDebug() {
       return <article id={id} key={row.id} className="min-w-0 overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950">
         <header id={id + "-header"} className="flex flex-wrap gap-2 border-b border-zinc-800 px-3 py-2 text-xs text-zinc-400">
           <strong id={id + "-kind"} className={row.kind === "Request" ? "text-[#b2b1ff]" : "text-emerald-300"}>{row.kind}</strong>
+          {row.turn > 0 && <span id={id + "-turn"}>Turn {row.turn}</span>}
+          {row.observation > 0 && <span id={id + "-frame"}>Frame {row.observation}{row.bounds && ` · ${row.bounds.width}×${row.bounds.height}`}</span>}
           {row.request > 0 && <span id={id + "-request"}>#{row.request}</span>}
           <span id={id + "-model"} className="truncate">{row.model}</span>
           <span id={id + "-time"} className="ml-auto tabular-nums">+{(row.at / 1000).toFixed(2)}s</span>
         </header>
         <EventBody id={id + "-body"} stream={row.kind === "Provider response" || row.kind === "Assistant"}
           text={row.text + (row.elapsed !== null ? " · " + row.elapsed + " ms" : "")} />
+        {row.audioMs != null ? <div id={id + "-audio"} className="flex flex-wrap items-center gap-3 px-3 pb-3">
+          <button id={id + "-play"} className={button} onClick={() => setSelected(old => ({ id: row.id, version: (old?.version ?? 0) + 1 }))}>
+            {selected?.id === row.id ? "Reload audio" : "Play audio"} · {(row.audioMs / 1000).toFixed(1)}s
+          </button>
+          {selected?.id === row.id && <AudioPlayer key={selected.version} audioId={row.id} />}
+        </div> : (row.kind === "Voice" || row.kind === "Speech input") &&
+          <p id={id + "-expired"} className="px-3 pb-3 text-xs text-zinc-400">Audio no longer available</p>}
         {row.hasImage ? <DeskDriveDebugImage imageId={row.id} request={row.request} /> :
           row.kind === "Sent image" && <p id={id + "-expired"} className="px-3 pb-3 text-xs text-zinc-400">Image no longer available</p>}
       </article>;
     })}
+  </>;
+}
+
+function AudioPlayer({ audioId }: { audioId: number }) {
+  const player = useRef<HTMLAudioElement>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const audio = player.current!;
+    let disposed = false;
+    void deskDriveDebugAudio(audioId).then(data => {
+      if (disposed) return;
+      if (!data) return setError("Audio no longer available");
+      audio.src = "data:audio/wav;base64," + data;
+      return audio.play();
+    }).catch(reason => {
+      if (!disposed) setError(String(reason));
+    });
+    return () => {
+      disposed = true;
+      audio.pause();
+      audio.removeAttribute("src");
+      audio.load();
+    };
+  }, [audioId]);
+  return <>
+    <audio id="desk-drive-debug-player" ref={player} controls className="h-9 max-w-full" />
+    {error && <span id="desk-drive-debug-playback-error" role="alert" className="text-xs text-red-300">{error}</span>}
   </>;
 }

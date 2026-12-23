@@ -343,9 +343,10 @@ async fn input_backlog_pauses_without_ending_the_session() {
     let io = Arc::new(Harness::default());
     let control = io.start().await;
     let active = control.clone();
-    let pending = tokio::spawn(async move {
-        submit(&active, Update::Ready(Action::Text("slow".into()))).await
-    });
+    let pending =
+        tokio::spawn(
+            async move { submit(&active, Update::Ready(Action::Text("slow".into()))).await },
+        );
     until_logged(&io, "holding").await;
     io.input_errors.push(DesktopError::InputLagged);
     until_state(&control, SessionState::Paused).await;
@@ -357,14 +358,20 @@ async fn input_backlog_pauses_without_ending_the_session() {
 #[tokio::test]
 async fn one_pixel_of_physical_motion_pauses_deskdrive() {
     let io = Arc::new(Harness::default());
-    let control = io.start_with_config(ControlConfig { deadband_px: 0., ..config() }).await;
+    let control = io
+        .start_with_config(ControlConfig {
+            deadband_px: 0.,
+            ..config()
+        })
+        .await;
     io.physical(InputKind::Motion { dx: 0., dy: -1. });
     until_state(&control, SessionState::Paused).await;
     control.resume().await.unwrap();
     let active = control.clone();
-    let pending = tokio::spawn(async move {
-        submit(&active, Update::Ready(Action::Text("slow".into()))).await
-    });
+    let pending =
+        tokio::spawn(
+            async move { submit(&active, Update::Ready(Action::Text("slow".into()))).await },
+        );
     until_logged(&io, "holding").await;
     io.physical(InputKind::Motion { dx: 0., dy: 0. });
     assert_eq!(control.status().await.unwrap().state, SessionState::Running);
@@ -433,12 +440,16 @@ async fn double_escape_pauses_active_work_and_keeps_hud_controls_available() {
     io.physical(InputKind::Motion { dx: 1., dy: 0. });
     assert_eq!(control.status().await.unwrap().state, SessionState::Ready);
     let active = control.clone();
-    let pending = tokio::spawn(async move {
-        submit(&active, Update::Ready(Action::Text("slow".into()))).await
-    });
+    let pending =
+        tokio::spawn(
+            async move { submit(&active, Update::Ready(Action::Text("slow".into()))).await },
+        );
     until_logged(&io, "holding").await;
     io.physical(key("Escape"));
-    io.physical(InputKind::Motion { dx: 300., dy: -200. });
+    io.physical(InputKind::Motion {
+        dx: 300.,
+        dy: -200.,
+    });
     assert_eq!(control.status().await.unwrap().state, SessionState::Running);
     io.physical(key("Escape"));
     until_state(&control, SessionState::Paused).await;
@@ -494,6 +505,27 @@ async fn double_escape_ignores_synthetic_keys_and_escapes_outside_the_window() {
     assert_eq!(io.applied.lock().unwrap().len(), 1);
     io.hud.push(OverlayEvent::StopClicked);
     until_state(&control, SessionState::Terminated).await;
+}
+
+#[tokio::test]
+async fn paused_launch_waits_for_start_before_opening_the_microphone() {
+    let io = duplex_harness();
+    let control = io
+        .start_with_config(ControlConfig {
+            start_paused: true,
+            ..config()
+        })
+        .await;
+    until_state(&control, SessionState::Paused).await;
+    assert!(io.microphones.lock().unwrap().is_empty());
+    io.hud.push(OverlayEvent::ResumeClicked);
+    until_state(&control, SessionState::Listening).await;
+    assert!(!io.microphones.lock().unwrap().is_empty());
+    io.hud.push(OverlayEvent::PauseClicked);
+    until_state(&control, SessionState::Paused).await;
+    io.hud.push(OverlayEvent::ResumeClicked);
+    until_state(&control, SessionState::Listening).await;
+    control.stop().await.unwrap();
 }
 
 #[tokio::test]
@@ -1329,6 +1361,74 @@ async fn brain_barge_in_keeps_both_halves_of_the_utterance_on_one_dialogue() {
     until_state(&control, SessionState::Paused).await;
     assert!(ctx.cancellation_token.is_cancelled());
     assert!(io.speech_tokens.lock().unwrap()[0].is_cancelled());
+}
+
+#[tokio::test]
+async fn voice_and_typed_memory_survive_pause_and_reset_on_clear_and_stop() {
+    let io = duplex_harness();
+    let control = io.start().await;
+    control.command("Open the editor".into()).await.unwrap();
+    until_inputs(&io, 2).await;
+    let first = io.brains.lock().unwrap()[0].1.clone();
+    first
+        .unbounded_send(BrainEvent::TextDelta("It is ".into()))
+        .unwrap();
+    first
+        .unbounded_send(BrainEvent::TextDelta("ready.".into()))
+        .unwrap();
+    first.unbounded_send(BrainEvent::Finished).unwrap();
+    until_state(&control, SessionState::Listening).await;
+    io.hud.push(OverlayEvent::PauseClicked);
+    until_state(&control, SessionState::Paused).await;
+    control.resume().await.unwrap();
+    control.command("What did I ask?".into()).await.unwrap();
+    until_inputs(&io, 4).await;
+    {
+        let snapshots = io.contexts.lock().unwrap();
+        assert!(snapshots[0].history.is_empty());
+        let prior = &snapshots[1].history;
+        assert_eq!(prior.len(), 1);
+        assert_eq!(prior[0].user, "Open the editor");
+        assert_eq!(prior[0].assistant, "It is ready.");
+    }
+    let second = io.brains.lock().unwrap()[1].1.clone();
+    for (text, finished) in [
+        ("Write", false),
+        ("Write tonight", false),
+        ("Write tomorrow", true),
+    ] {
+        second
+            .unbounded_send(BrainEvent::LiveTranscript {
+                text: text.into(),
+                finished,
+            })
+            .unwrap();
+    }
+    second.unbounded_send(BrainEvent::Finished).unwrap();
+    until_state(&control, SessionState::Listening).await;
+    control.command("Continue".into()).await.unwrap();
+    until_inputs(&io, 6).await;
+    assert_eq!(
+        io.contexts.lock().unwrap()[2].history[1].user,
+        "Write tomorrow"
+    );
+    let id = control.status().await.unwrap().session_id;
+    control.clear_conversation().await.unwrap();
+    assert_ne!(
+        id,
+        until_state(&control, SessionState::Paused).await.session_id
+    );
+    control.resume().await.unwrap();
+    control.command("Anything left?".into()).await.unwrap();
+    until_inputs(&io, 8).await;
+    assert!(io.contexts.lock().unwrap()[3].history.is_empty());
+    assert!(io.applied.lock().unwrap().is_empty());
+    control.stop().await.unwrap();
+    control.resume().await.unwrap();
+    control.command("Fresh session".into()).await.unwrap();
+    until_inputs(&io, 10).await;
+    assert!(io.contexts.lock().unwrap()[4].history.is_empty());
+    control.stop().await.unwrap();
 }
 
 #[tokio::test]

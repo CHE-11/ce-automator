@@ -34,7 +34,7 @@ use crate::desktop::win32::{
 
 const CLASS: PCWSTR = w!("DeskDrive.Layer");
 
-mod display;
+pub(super) mod display;
 mod microphone;
 mod tray;
 
@@ -191,24 +191,29 @@ pub(super) struct Windows {
     _pixels: PhysicalPixels,
 }
 
+fn register_layers() -> Result<(), OverlayError> {
+    unsafe {
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(procedure),
+            hInstance: GetModuleHandleW(null()),
+            hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+            lpszClassName: CLASS,
+            ..Default::default()
+        };
+        // One process-local class is shared by all HUD instances.
+        if RegisterClassW(&class) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
+            return Err(OverlayError::Unavailable(
+                io::Error::last_os_error().to_string(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 impl Windows {
     pub(super) fn new() -> Result<Self, OverlayError> {
         let pixels = PhysicalPixels::enter().map_err(backend)?;
-        unsafe {
-            let class = WNDCLASSW {
-                lpfnWndProc: Some(procedure),
-                hInstance: GetModuleHandleW(null()),
-                hCursor: LoadCursorW(null_mut(), IDC_ARROW),
-                lpszClassName: CLASS,
-                ..Default::default()
-            };
-            // One process-local class is shared by all HUD instances.
-            if RegisterClassW(&class) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
-                return Err(OverlayError::Unavailable(
-                    io::Error::last_os_error().to_string(),
-                ));
-            }
-        }
+        register_layers()?;
         let canvas = Layer::new(WS_EX_TRANSPARENT)?;
         let pill = Layer::new(0)?;
         if unsafe { SetPropW(pill.0, PILL_PROPERTY, pill.0) } == 0 {

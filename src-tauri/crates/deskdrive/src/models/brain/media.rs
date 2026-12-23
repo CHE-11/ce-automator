@@ -4,6 +4,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use image::{DynamicImage, RgbaImage, codecs::jpeg::JpegEncoder, imageops::FilterType};
 use serde_json::{Value, json};
 
+use super::displays::Display;
 use crate::{control::ResultMsg, models::ModelError};
 
 /// Per-stream reuse only. A different capture, even at the same size,
@@ -13,32 +14,67 @@ pub struct Encoder(std::sync::Mutex<Option<Cached>>);
 struct Cached {
     source: std::sync::Weak<RgbaImage>,
     limit: u32,
-    data: String,
+    images: Vec<(Option<Display>, String)>,
 }
 impl Encoder {
-    pub async fn encode(&self, frame: Arc<RgbaImage>, limit: u32) -> Result<String, ModelError> {
+    pub async fn images(
+        &self,
+        frame: Arc<RgbaImage>,
+        displays: &[Display],
+        limit: u32,
+    ) -> Result<Vec<String>, ModelError> {
+        if displays.is_empty() {
+            return Ok(vec![self.encode(frame, limit, None).await?]);
+        }
+        // Bound working memory to one monitor's RGB buffer at a time.
+        let mut images = Vec::with_capacity(displays.len());
+        for &display in displays {
+            images.push(self.encode(frame.clone(), limit, Some(display)).await?);
+        }
+        Ok(images)
+    }
+
+    pub async fn encode(
+        &self,
+        frame: Arc<RgbaImage>,
+        default_limit: u32,
+        display: Option<Display>,
+    ) -> Result<String, ModelError> {
         let start = std::time::Instant::now();
-        let limit = match crate::performance::current().map(|p| p.resolution) {
-            Some(n @ 512..=2048) => limit.min(u32::from(n)),
-            _ => limit,
+        let prefs = crate::performance::current();
+        let limit = match prefs.map(|p| p.resolution) {
+            Some(0) => u32::MAX,
+            Some(n @ (768 | 1024 | 1536)) => u32::from(n),
+            _ => default_limit,
         };
+        let reuse = prefs.is_none_or(|p| p.reuse);
         let source = Arc::downgrade(&frame);
-        if let Some(hit) = self.0.lock().unwrap().as_ref()
+        if reuse
+            && let Some(hit) = self.0.lock().unwrap().as_ref()
             && hit.limit == limit
             && hit.source.ptr_eq(&source)
+            && let Some((_, cached)) = hit.images.iter().find(|(key, _)| *key == display)
         {
-            let data = hit.data.clone();
+            let data = cached.clone();
             crate::debug::time("Reused JPEG", start.elapsed());
             return Ok(data);
         }
-        let data = jpeg(frame, limit).await?;
+        let data = jpeg(frame, limit, display).await?;
         crate::debug::time("Encode JPEG", start.elapsed());
-        if source.strong_count() > 0 {
-            *self.0.lock().unwrap() = Some(Cached {
-                source,
-                limit,
-                data: data.clone(),
-            });
+        if reuse && source.strong_count() > 0 {
+            let mut cache = self.0.lock().unwrap();
+            if let Some(hit) = cache.as_mut()
+                && hit.limit == limit
+                && hit.source.ptr_eq(&source)
+            {
+                hit.images.push((display, data.clone()));
+            } else {
+                *cache = Some(Cached {
+                    source,
+                    limit,
+                    images: vec![(display, data.clone())],
+                });
+            }
         }
         Ok(data)
     }
@@ -76,13 +112,26 @@ fn half_size_preserves_rows_and_averages_rgb_without_alpha() {
 }
 
 /// Encode off the async executor, preserving aspect ratio without upscaling.
-pub async fn jpeg(frame: Arc<RgbaImage>, limit: u32) -> Result<String, ModelError> {
+pub(crate) async fn jpeg(
+    frame: Arc<RgbaImage>,
+    limit: u32,
+    display: Option<Display>,
+) -> Result<String, ModelError> {
     tokio::task::spawn_blocking(move || {
         if frame.width() == 0 || frame.height() == 0 {
             return Err(ModelError::Protocol("Empty screen capture".into()));
         }
         let edge = frame.width().max(frame.height());
-        let rgb = if edge == limit.saturating_mul(2)
+        let rgb = if let Some(d) = display {
+            let mut rgb = d.crop_rgb(&frame);
+            if rgb.width().max(rgb.height()) > limit {
+                rgb = DynamicImage::ImageRgb8(rgb)
+                    .resize(limit, limit, FilterType::Triangle)
+                    .into_rgb8();
+            }
+            d.mark(&mut rgb);
+            rgb
+        } else if edge == limit.saturating_mul(2)
             && frame.width().is_multiple_of(2)
             && frame.height().is_multiple_of(2)
         {
@@ -117,10 +166,10 @@ async fn repeated_frame_cost() {
     let mut last = None;
     for _ in 0..7 {
         let start = std::time::Instant::now();
-        let encoded = jpeg(frame.clone(), 512).await.unwrap();
+        let encoded = jpeg(frame.clone(), 512, None).await.unwrap();
         times.push(start.elapsed().as_micros());
         let start = std::time::Instant::now();
-        let cached = cache.encode(frame.clone(), 512).await.unwrap();
+        let cached = cache.encode(frame.clone(), 512, None).await.unwrap();
         hits.push(start.elapsed().as_micros());
         assert_eq!(cached, encoded);
         if let Some(previous) = last {
@@ -136,11 +185,11 @@ async fn repeated_frame_cost() {
         hits[3],
         hits[6]
     );
-    let small = cache.encode(frame.clone(), 256).await.unwrap();
+    let small = cache.encode(frame.clone(), 256, None).await.unwrap();
     assert_ne!(small, last.unwrap());
     assert_ne!(
         cache
-            .encode(Arc::new(RgbaImage::new(800, 450)), 256)
+            .encode(Arc::new(RgbaImage::new(800, 450)), 256, None)
             .await
             .unwrap(),
         small

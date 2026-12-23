@@ -47,6 +47,7 @@ pub fn observation(id: u64) -> Observation {
         frame: Arc::new(RgbaImage::from_pixel(101, 51, Rgba([32, 64, 96, 255]))),
         active_window: None,
         pointer: None,
+        source: Default::default(),
         monitors: vec![],
     }
 }

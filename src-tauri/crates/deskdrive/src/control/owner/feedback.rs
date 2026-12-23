@@ -210,6 +210,10 @@ impl ActionFeedback {
 }
 
 impl Motor for ActionFeedback {
+    fn is_direct(&self) -> bool {
+        self.motor.is_direct()
+    }
+
     fn run(
         &self,
         ctx: Ctx,

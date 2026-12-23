@@ -93,6 +93,7 @@ async fn native_control_round_trip() {
             app: None,
             bounds: Some(bounds),
         }),
+        source: Default::default(),
         monitors: vec![],
         pointer: None,
     };
@@ -139,6 +140,52 @@ async fn native_control_round_trip() {
         unsafe { EnableWindow(button, 0) };
         assert!(locate(&view, "Sample", 2).await.is_none());
         assert!(locate(&view, "Duplicate", 2).await.is_none());
+
+        // Keep all input directed to an in-process, disposable control. Never
+        // inject desktop input or open an existing document in a test.
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+        const EM_SETSEL: u32 = 0x00B1;
+        const EM_REPLACESEL: u32 = 0x00C2;
+        const PARAGRAPH: &str = "I will be late tonight, but don't wait up for me.";
+        let edit = unsafe {
+            let edit = CreateWindowExW(
+                0,
+                w!("EDIT"),
+                w!("Existing paragraph"),
+                WS_CHILD | WS_VISIBLE | ES_MULTILINE as u32,
+                12,
+                160,
+                402,
+                56,
+                window.0,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+            );
+            assert!(!edit.is_null());
+            SetFocus(edit);
+            edit
+        };
+        assert!(super::editor_focused(&view, 3).await);
+        assert_eq!(super::contains_text(&view, 3, PARAGRAPH).await, Some(false));
+        let paragraph: Vec<_> = format!("\r\n{PARAGRAPH}\0").encode_utf16().collect();
+        let mut result = [0u16; 160];
+        let count = unsafe {
+            let end = GetWindowTextLengthW(edit);
+            SendMessageW(edit, EM_SETSEL, end as usize, end as isize);
+            SendMessageW(edit, EM_REPLACESEL, 0, paragraph.as_ptr() as isize);
+            GetWindowTextW(edit, result.as_mut_ptr(), result.len() as i32)
+        };
+        assert_eq!(
+            String::from_utf16_lossy(&result[..count as usize]),
+            format!("Existing paragraph\r\n{PARAGRAPH}")
+        );
+        assert_eq!(super::contains_text(&view, 3, PARAGRAPH).await, Some(true));
+        unsafe {
+            SetFocus(window.0);
+        }
+        assert!(!super::editor_focused(&view, 3).await);
+        assert_eq!(super::contains_text(&view, 3, PARAGRAPH).await, None);
         println!(
             "Native targeting counters {:?}",
             performance::report().counters

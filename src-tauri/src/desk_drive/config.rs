@@ -19,6 +19,9 @@ pub struct Config {
     pub speech_endpoint: String,
     pub scale: u32,
     pub offset: u32,
+    pub focus_border: bool,
+    pub focus_border_width: u32,
+    pub focus_border_color: String,
     pub bottom: bool,
 }
 impl Default for Config {
@@ -34,6 +37,9 @@ impl Default for Config {
             speech_endpoint: "http://127.0.0.1:8880/v1".into(),
             scale: 100,
             offset: 24,
+            focus_border: true,
+            focus_border_width: 3,
+            focus_border_color: "#8250e7".into(),
             bottom: false,
         }
     }
@@ -57,6 +63,11 @@ pub fn read_config<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Config, D::
     }
     cfg.scale = cfg.scale.clamp(75, 150);
     cfg.offset = cfg.offset.min(500);
+    cfg.focus_border_width = cfg.focus_border_width.clamp(1, 12);
+    let color = &cfg.focus_border_color;
+    if color.len() != 7 || !color.starts_with('#') || !color[1..].bytes().all(|c| c.is_ascii_hexdigit()) {
+        cfg.focus_border_color = Config::default().focus_border_color;
+    }
     if !matches!(
         cfg.synthesis.as_str(),
         "" | "disabled" | "local-tts" | "openai-tts"
@@ -115,6 +126,27 @@ mod tests {
         let routes = RoutingConfig::from_toml_str(&config.routes).unwrap();
         let vault = routing::vault::BrowserVault::new("test").unwrap();
         assert!(routing::browser_models(&routes, &vault, &config.credentials).is_err());
+    }
+    #[test]
+    fn focus_border_settings() {
+        let old = read_config(serde_json::json!({"offset": 31})).unwrap();
+        assert_eq!(old.offset, 31);
+        assert!(old.focus_border);
+        assert_eq!(old.focus_border_color, "#8250e7");
+        assert_eq!(old.focus_border_width, 3);
+        let custom = read_config(serde_json::json!({
+            "focusBorder": false, "focusBorderColor": "#ABC123", "focusBorderWidth": 7
+        })).unwrap();
+        assert!(!custom.focus_border);
+        assert_eq!(custom.focus_border_color, "#ABC123");
+        assert_eq!(custom.focus_border_width, 7);
+        assert_eq!(read_config(serde_json::to_value(&custom).unwrap()).unwrap(), custom);
+        let invalid = read_config(serde_json::json!({
+            "focusBorderColor": "invalid", "focusBorderWidth": 99, "scale": 115
+        })).unwrap();
+        assert_eq!(invalid.focus_border_color, "#8250e7");
+        assert_eq!(invalid.focus_border_width, 12);
+        assert_eq!(invalid.scale, 115);
     }
     #[test]
     fn older_profile() {

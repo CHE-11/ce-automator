@@ -17,6 +17,9 @@ const HISTORY_LEN: usize = 16;
 pub(super) trait Driver: Clone + Send + Sync + 'static {
     const CHECK_CLICK: bool = false;
     fn core(&self) -> &DesktopCore;
+    fn capture_source(&self) -> CaptureSource {
+        CaptureSource::configured()
+    }
     fn capture_bounds(&self, monitors: &[MonitorInfo], bounds: Rect) -> Result<Rect, DesktopError> {
         area(
             self,
@@ -239,6 +242,10 @@ fn observe(driver: &impl Driver, request: CaptureRequest) -> Result<Observation,
     let monitors = driver.monitors()?;
     let bounds = CoordinateMapper::new(monitors.clone())?.bounds(request.monitor_id.as_deref())?;
     let prefs = crate::performance::current();
+    let source = match driver.capture_source() {
+        CaptureSource::Desktop if request.monitor_id.is_some() => CaptureSource::Monitor,
+        kind => kind,
+    };
     let bounds = driver.capture_bounds(&monitors, bounds)?;
     let (w, h) = request.max_size.unwrap_or((bounds.width, bounds.height));
     if w == 0 || h == 0 {
@@ -281,6 +288,7 @@ fn observe(driver: &impl Driver, request: CaptureRequest) -> Result<Observation,
     }
     let frame = if prefs.is_some_and(|p| p.reuse)
         && let Some(old) = history.back()
+        && old.source == source
         && old.bounds == bounds
         && old.active_window == active_window
         && old.monitors == monitors
@@ -293,6 +301,7 @@ fn observe(driver: &impl Driver, request: CaptureRequest) -> Result<Observation,
         Arc::new(frame)
     };
     let obs = Observation {
+        source,
         observation_id: core.sequence.fetch_add(1, Ordering::Relaxed) + 1,
         captured_at,
         bounds,

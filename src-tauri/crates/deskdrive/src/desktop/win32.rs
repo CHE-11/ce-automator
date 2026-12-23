@@ -41,6 +41,7 @@ pub(crate) enum DisplayChoice {
     Settings,
     All,
     Current,
+    Monitor(Rect),
     Window(isize, u32),
     Area(Rect),
 }
@@ -90,7 +91,87 @@ fn backend(error: io::Error) -> DesktopError {
     DesktopError::Backend(error.to_string())
 }
 
+type Entry = (DisplayChoice, String);
+
+unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> i32 {
+    // EnumWindows calls synchronously with the list borrowed by visible_windows().
+    unsafe {
+        let mut pid = 0;
+        if IsWindowVisible(hwnd) != 0
+            && IsIconic(hwnd) == 0
+            && GetWindowThreadProcessId(hwnd, &mut pid) != 0
+            && pid != std::process::id()
+            && GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW == 0
+        {
+            let mut name = [0; 256];
+            let n = GetWindowTextW(hwnd, name.as_mut_ptr(), 256);
+            if n > 0 {
+                let title = String::from_utf16_lossy(&name[..n as usize]);
+                (&mut *(data as *mut Vec<Entry>))
+                    .push((DisplayChoice::Window(hwnd as isize, pid), title));
+            }
+        }
+    }
+    1
+}
+
+pub(crate) fn visible_windows() -> Vec<Entry> {
+    let mut windows = Vec::<Entry>::new();
+    unsafe { EnumWindows(Some(collect), (&raw mut windows) as LPARAM) };
+    windows
+}
+
 impl Win32Desktop {
+    fn sources(&self) -> Result<Vec<(String, String, DisplayChoice)>, DesktopError> {
+        use DisplayChoice::*;
+        let mut sources = vec![
+            ("settings".into(), "Use capture settings".into(), Settings),
+            ("all".into(), "All screens".into(), All),
+            ("current".into(), "Active screen".into(), Current),
+        ];
+        for (index, monitor) in self.monitors()?.into_iter().enumerate() {
+            let b = monitor.bounds;
+            sources.push((
+                format!("monitor:{}:{b:?}", monitor.id),
+                format!(
+                    "Screen {} · {} × {}{}",
+                    index + 1,
+                    b.width,
+                    b.height,
+                    if monitor.primary { " · Primary" } else { "" }
+                ),
+                Monitor(b),
+            ));
+        }
+        for (choice, title) in visible_windows() {
+            if let Window(hwnd, pid) = choice {
+                sources.push((format!("window:{pid}:{hwnd}"), title, choice));
+            }
+        }
+        Ok(sources)
+    }
+
+    pub fn capture_sources(&self) -> Result<Vec<(String, String)>, DesktopError> {
+        Ok(self
+            .sources()?
+            .into_iter()
+            .map(|(key, label, _)| (key, label))
+            .collect())
+    }
+
+    pub fn select_source(&self, key: &str) -> Result<(), DesktopError> {
+        // Re-enumerate so stale menu entries cannot select arbitrary handles or bounds.
+        let (_, _, choice) = self
+            .sources()?
+            .into_iter()
+            .find(|(id, _, _)| id == key)
+            .ok_or_else(|| DesktopError::Unavailable("Capture source unavailable".into()))?;
+        self.choose(choice);
+        if let DisplayChoice::Window(hwnd, _) = choice {
+            unsafe { SetForegroundWindow(hwnd as HWND) };
+        }
+        Ok(())
+    }
     pub fn new() -> Result<Self, DesktopError> {
         let desktop = Self {
             core: Arc::default(),
@@ -121,6 +202,42 @@ impl Win32Desktop {
 
     pub fn reset_capture_choice(&self) {
         self.choose(DisplayChoice::Settings);
+    }
+
+    pub(crate) fn screens(&self) -> Result<Vec<MonitorInfo>, DesktopError> {
+        self.monitors()
+    }
+
+    pub(crate) fn focus_bounds(&self) -> Option<Rect> {
+        use windows_sys::Win32::Graphics::Dwm::{
+            DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
+        };
+        let choice = self.choice();
+        match choice {
+            DisplayChoice::Settings if !matches!(crate::performance::current()?.region, 1 | 2) => {
+                return None;
+            }
+            DisplayChoice::All | DisplayChoice::Area(_) => return None,
+            _ => {}
+        }
+        // Validate ownership, visibility and monitor availability before drawing.
+        let bounds = self.preview()?;
+        if let DisplayChoice::Window(id, _) = choice {
+            // GetWindowRect also includes the invisible resize margins.
+            let mut frame = RECT::default();
+            let result = unsafe {
+                DwmGetWindowAttribute(
+                    id as HWND,
+                    DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+                    (&raw mut frame).cast(),
+                    size_of::<RECT>() as u32,
+                )
+            };
+            if result >= 0 {
+                return driver::clip(rect(frame), bounds).ok();
+            }
+        }
+        Some(bounds)
     }
 
     pub(crate) fn preview(&self) -> Option<Rect> {
@@ -214,6 +331,21 @@ fn probe_exclusion() -> bool {
 }
 
 impl Driver for Win32Desktop {
+    fn capture_backend(&self) -> Option<&'static str> {
+        Some("Win32")
+    }
+
+    fn capture_source(&self) -> super::CaptureSource {
+        use super::CaptureSource;
+        match self.choice() {
+            DisplayChoice::Settings => CaptureSource::configured(),
+            DisplayChoice::All => CaptureSource::Desktop,
+            DisplayChoice::Current | DisplayChoice::Monitor(_) => CaptureSource::Monitor,
+            DisplayChoice::Window(..) => CaptureSource::Window,
+            DisplayChoice::Area(_) => CaptureSource::Region,
+        }
+    }
+
     fn capture_bounds(&self, monitors: &[MonitorInfo], bounds: Rect) -> Result<Rect, DesktopError> {
         use DisplayChoice::*;
         let _pixels = PhysicalPixels::enter().map_err(backend)?;
@@ -226,6 +358,11 @@ impl Driver for Win32Desktop {
             ),
             All => Ok(bounds),
             Current => driver::area(self, monitors, bounds, 1),
+            Monitor(rect) => monitors
+                .iter()
+                .find(|m| m.bounds == rect)
+                .map(|m| m.bounds)
+                .ok_or_else(|| DesktopError::Unavailable("Selected screen unavailable".into())),
             Area(rect) => driver::clip(rect, bounds),
             Window(id, pid) => unsafe {
                 let hwnd = id as HWND;
@@ -353,9 +490,27 @@ impl Driver for Win32Desktop {
     }
 
     async fn type_text(&self, text: &str) -> Result<(), DesktopError> {
+        let focus = || unsafe {
+            let mut info = GUITHREADINFO {
+                cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+                ..Default::default()
+            };
+            if GetGUIThreadInfo(0, &mut info) == 0 || info.hwndFocus.is_null() {
+                return None;
+            }
+            Some((GetForegroundWindow() as isize, info.hwndFocus as isize))
+        };
+        let initial = focus();
         for (index, ch) in text.chars().enumerate() {
             if index > 0 {
                 tokio::time::sleep(TEXT_CHAR_GAP).await;
+            }
+            if crate::performance::current().is_some()
+                && (initial.is_none() || focus() != initial || !self.target_current())
+            {
+                return Err(DesktopError::Unavailable(
+                    "Focus changed while typing. Check for partial text before continuing.".into(),
+                ));
             }
             input::type_char(ch)?;
         }

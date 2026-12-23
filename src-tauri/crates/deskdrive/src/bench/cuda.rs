@@ -38,6 +38,7 @@ fn fixture(state: &str, id: u64) -> Observation {
             height: frame.height(),
         },
         frame: frame.into(),
+        source: Default::default(),
         monitors: vec![],
         active_window: None,
         pointer: Some(PointerState {

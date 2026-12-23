@@ -35,6 +35,12 @@ fn packet(pcm: &[i16]) -> String {
             bytes.extend_from_slice(&(v as i16).to_le_bytes());
         }
     }
+    if crate::debug::enabled() {
+        let samples: Vec<_> = bytes.chunks_exact(2)
+            .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
+            .collect();
+        crate::debug::audio("Speech input", &samples, 24000);
+    }
     STANDARD.encode(bytes)
 }
 
@@ -63,7 +69,6 @@ impl Speech for Realtime {
                     frame=pcm.next(),if ready && !ending=>{
                         if let Some(frame)=frame{
                             if frame.is_empty(){continue}
-                            crate::debug::audio("Speech input",&frame,16000);
                             samples+=frame.len();
                             let active = if let Some(p)=settings {
                                 let onset=detector.push(&frame,p);

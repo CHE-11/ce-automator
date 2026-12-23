@@ -75,7 +75,7 @@ impl MicrophoneControl {
         let (tx, rx) = mpsc::channel(1);
         let control = self.clone();
         tokio::spawn(async move {
-            if let Err(error) = control.forward(&tx, Input::open).await {
+            if let Err(error) = control.forward(&tx, |id| Input::open(id, control.muted.clone())).await {
                 let _ = tx.send(Err(error)).await;
             }
         });
@@ -140,7 +140,7 @@ struct Input<S> {
 }
 
 impl Input<Stream> {
-    async fn open(id: Option<String>) -> Result<Self, AudioError> {
+    async fn open(id: Option<String>, muted: Arc<AtomicBool>) -> Result<Self, AudioError> {
         tokio::task::spawn_blocking(move || {
             let device = match id {
                 None => None,
@@ -151,10 +151,12 @@ impl Input<Stream> {
                         .1,
                 ),
             };
-            let (tx, samples) = mpsc::channel(QUEUE_DEPTH);
+            // The recognizer can pause for a screen capture or an HTTP response.
+            // Buffer up to three seconds per device without blocking WASAPI.
+            let (tx, samples) = mpsc::channel(3 * 16_000 / CAPTURE_SAMPLES);
             let (failed, errors) = mpsc::channel(1);
             Ok(Self {
-                _stream: microphone(device, tx, failed)?,
+                _stream: microphone(device, tx, failed, Some(muted))?,
                 samples,
                 errors,
             })

@@ -55,7 +55,7 @@ struct History {
     rows: VecDeque<Entry>,
     bytes: usize,
     limit: usize,
-    sent_images_only: bool,
+    outbound_only: bool,
     turns: u64,
     observation: u64,
     bounds: Option<Rect>,
@@ -77,7 +77,7 @@ impl Default for History {
             rows: Default::default(),
             bytes: 0,
             limit: 128 << 20,
-            sent_images_only: false,
+            outbound_only: false,
             turns: 50,
             observation: 0,
             bounds: None,
@@ -263,14 +263,14 @@ pub fn configure(enabled: bool, turns: u64, mb: usize) {
     configure_media(enabled, turns, mb, false);
 }
 
-pub fn configure_sent_images(enabled: bool) {
+pub fn configure_sent_media(enabled: bool) {
     // Keep the same budget when stopped so the last requests remain inspectable.
     configure_media(enabled, 10, 32, true);
 }
 
-fn configure_media(enabled: bool, turns: u64, mb: usize, sent_images_only: bool) {
+fn configure_media(enabled: bool, turns: u64, mb: usize, outbound_only: bool) {
     let mut h = lock();
-    h.sent_images_only = sent_images_only;
+    h.outbound_only = outbound_only;
     h.turns = turns.clamp(1, 200);
     // A zero media budget keeps only text and frame descriptions.
     h.limit = mb.min(512) << 20;
@@ -302,6 +302,22 @@ pub fn sent_image(id: u64) -> Option<Arc<str>> {
         Some(Media::Encoded(data)) => Some(data.clone()),
         _ => None,
     }
+}
+
+pub fn sent_audio(id: u64) -> Option<Vec<u8>> {
+    let (pcm, rate) = {
+        let h = lock();
+        let row = h.rows.iter().rev().take(100).find(|row| row.id == id)?;
+        match &row.media {
+            Some(Media::Audio(pcm, rate)) if matches!(row.kind, "Voice" | "Speech input") => {
+                (pcm.clone(), *rate)
+            }
+            _ => return None,
+        }
+    };
+    let mut wav = Vec::with_capacity(44 + pcm.len() * 2);
+    crate::models::speech::append_wav(&mut wav, &pcm, rate);
+    Some(wav)
 }
 
 // Streaming deltas can modify earlier rows without changing the last entry ID.
@@ -377,7 +393,7 @@ pub fn delta(kind: &'static str, text: &str) {
 }
 pub fn audio(kind: &'static str, pcm: &[i16], rate: u32) {
     record(|h| {
-        if h.limit == 0 || h.sent_images_only {
+        if h.limit == 0 || (h.outbound_only && !matches!(kind, "Voice" | "Speech input")) {
             return;
         }
         if let Some(row) = h
@@ -389,7 +405,8 @@ pub fn audio(kind: &'static str, pcm: &[i16], rate: u32) {
                 e.kind == kind
                     && (kind != "Speech input" || h.speech_start.is_none_or(|start| e.id >= start))
             })
-            && let Some(Media::Audio(a, _)) = &mut row.media
+            && let Some(Media::Audio(a, previous_rate)) = &mut row.media
+            && *previous_rate == rate
             && a.len() < rate as usize * 30
         {
             Arc::make_mut(a).extend_from_slice(pcm);
@@ -413,13 +430,14 @@ pub fn capture(o: &Observation, d: Duration) {
         h.add(
             "Capture",
             &format!(
-                "{} × {} RGBA  {:?}  {:?}",
+                "{} × {} RGBA  {:?}  {:?}  {:?}",
                 o.frame.width(),
                 o.frame.height(),
                 o.bounds,
+                o.source,
                 o.monitors
             ),
-            (!h.sent_images_only).then(|| Media::Frame(o.frame.clone())),
+            (!h.outbound_only).then(|| Media::Frame(o.frame.clone())),
             Some(d),
         )
     })
@@ -496,6 +514,7 @@ fn sanitize_strings(v: &Value, images: &mut Vec<Arc<str>>, filter: fn(&str) -> S
             images.push(s.as_str().into());
             "[attached image]".into()
         }
+        Value::String(s) if s.starts_with("[DeskDrive history]") => "[conversation omitted]".into(),
         Value::String(s) => filter(s).into(),
         _ => v.clone(),
     }
@@ -582,6 +601,10 @@ impl ErrorContext {
 }
 
 pub fn request(provider: &str, body: &Value) {
+    screen_request(provider, body, None);
+}
+
+pub(crate) fn screen_request(provider: &str, body: &Value, monitor: Option<(usize, usize)>) {
     if provider != "Vision"
         && (body.get("setup").is_none() || body.pointer("/setup/tools").is_some())
         && body.pointer("/realtimeInput/video").is_none()
@@ -615,10 +638,18 @@ pub fn request(provider: &str, body: &Value) {
             )
         }
         h.add("Request", &format!("{provider}\n{text}"), None, None);
-        for s in images {
+        let count = images.len();
+        for (i, s) in images.into_iter().enumerate() {
+            let prefix = monitor
+                .or_else(|| {
+                    (count > 1 && (body.get("messages").is_some() || provider == "Responses"))
+                        .then_some((i + 1, count))
+                })
+                .map(|(number, total)| format!("Monitor {number} of {total} · "))
+                .unwrap_or_default();
             h.add(
                 "Sent image",
-                &format!("{} bytes · base64", s.len()),
+                &format!("{prefix}{} bytes · base64", s.len()),
                 Some(Media::Encoded(s)),
                 None,
             )
@@ -657,7 +688,11 @@ pub fn action(id: u64, bounds: Rect, p: &crate::desktop::Primitive) {
     record(|h| {
         h.observation = id;
         h.bounds = Some(bounds);
-        h.add("Action", &format!("{p:?}"), None, None)
+        match p {
+            crate::desktop::Primitive::Text(_) => h.add("Action", "Type text", None, None),
+            crate::desktop::Primitive::Key { .. } => h.add("Action", "Key chord", None, None),
+            _ => h.add("Action", &format!("{p:?}"), None, None),
+        }
     })
 }
 pub fn vision_response(v: &Value) {
@@ -741,7 +776,10 @@ mod tests {
     #[test]
     fn text_feed_tracks_stream_edits_and_clear() {
         configure(true, 10, 0);
-        request("Test", &serde_json::json!({"input":"data:image/png;base64,abc"}));
+        request(
+            "Test",
+            &serde_json::json!({"input":"data:image/png;base64,abc"}),
+        );
         response(&serde_json::json!({"delta":"one"}));
         let (revision, active, rows) = recent_since(None).unwrap();
         assert!(active && rows.iter().all(|row| row.media.is_none()));
@@ -753,15 +791,33 @@ mod tests {
         assert!(updated[0].text.contains("one") && updated[0].text.contains("two"));
         clear();
         assert!(recent_since(Some(next)).unwrap().2.is_empty());
-        configure_sent_images(true);
+        configure_sent_media(true);
         audio("Voice", &[123], 16000);
-        request("WebSocket", &serde_json::json!({"realtimeInput":{"video":{"data":"/9j/abc"}}}));
+        audio("Voice", &[-1], 16000);
+        audio("Speech input", &[42], 24000);
+        audio("Assistant audio", &[111], 24000);
+        request(
+            "WebSocket",
+            &serde_json::json!({"realtimeInput":{"video":{"data":"/9j/abc"}}}),
+        );
         let rows = recent_since(None).unwrap().2;
-        assert!(!rows.iter().any(|row| row.kind == "Voice"));
+        assert!(!rows.iter().any(|row| row.kind == "Assistant audio"));
+        let voice = rows.iter().find(|row| row.kind == "Voice").unwrap().id;
+        let speech = rows
+            .iter()
+            .find(|row| row.kind == "Speech input")
+            .unwrap()
+            .id;
+        assert_eq!(
+            &sent_audio(speech).unwrap()[24..28],
+            &24000u32.to_le_bytes()
+        );
         let id = rows.iter().find(|row| row.kind == "Sent image").unwrap().id;
-        configure_sent_images(false);
+        configure_sent_media(false);
         assert_eq!(sent_image(id).as_deref(), Some("/9j/abc"));
+        assert_eq!(&sent_audio(voice).unwrap()[44..], &[123, 0, 255, 255]);
         clear();
+        assert!(sent_audio(voice).is_none());
         assert!(sent_image(id).is_none());
         configure(false, 50, 128);
     }

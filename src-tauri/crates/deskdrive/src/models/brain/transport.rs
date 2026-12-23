@@ -275,10 +275,19 @@ fn error_label(value: &Value) -> Option<String> {
     // Never reflect arbitrary provider strings, even short alphanumeric ones.
     let label = value.as_str()?;
     match label {
-        "unsupported_endpoint" | "invalid_request_error" | "rate_limit_exceeded"
-        | "model_not_found" | "INVALID_ARGUMENT" | "missing_route" | "route.v2"
-        | "server_error" | "overloaded" | "insufficient_quota" | "permission_denied"
-        | "UNAVAILABLE" | "RESOURCE_EXHAUSTED" => Some(label.into()),
+        "unsupported_endpoint"
+        | "invalid_request_error"
+        | "rate_limit_exceeded"
+        | "model_not_found"
+        | "INVALID_ARGUMENT"
+        | "missing_route"
+        | "route.v2"
+        | "server_error"
+        | "overloaded"
+        | "insufficient_quota"
+        | "permission_denied"
+        | "UNAVAILABLE"
+        | "RESOURCE_EXHAUSTED" => Some(label.into()),
         _ => None,
     }
 }
@@ -363,6 +372,33 @@ fn ws_error(_: WsError) -> ModelError {
 
 pub async fn send(socket: &mut Socket, value: Value) -> Result<(), ModelError> {
     crate::debug::request("WebSocket", &value);
+    send_message(socket, value).await
+}
+
+pub(super) async fn send_video(
+    socket: &mut Socket,
+    data: String,
+    observation_id: u64,
+    display: Option<super::displays::Display>,
+) -> Result<(), ModelError> {
+    let value =
+        serde_json::json!({"realtimeInput":{"video":{"mimeType":"image/jpeg","data":data}}});
+    let start = std::time::Instant::now();
+    socket
+        .send(Message::text(value.to_string()))
+        .await
+        .map_err(ws_error)?;
+    if let Some(d) = display {
+        crate::debug::region(observation_id, d.bounds);
+    } else {
+        crate::debug::frame_sent(observation_id);
+    }
+    crate::debug::time("Video transmission", start.elapsed());
+    crate::debug::screen_request("WebSocket", &value, display.map(|d| (d.number, d.total)));
+    Ok(())
+}
+
+async fn send_message(socket: &mut Socket, value: Value) -> Result<(), ModelError> {
     socket
         .send(Message::text(value.to_string()))
         .await

@@ -40,6 +40,7 @@ fn frame(id: u64, width: u32, height: u32) -> BrainInput {
                 height,
             },
             frame: Arc::new(image::RgbaImage::new(width, height)),
+            source: Default::default(),
             monitors: vec![],
             active_window: None,
             pointer: None,

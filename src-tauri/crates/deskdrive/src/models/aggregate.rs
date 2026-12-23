@@ -26,6 +26,7 @@ use crate::{control::Envelope, desktop::Observation};
 
 #[derive(Clone)]
 struct Gateway {
+    background: Option<String>,
     transport: Transport,
     model: Option<String>,
 }
@@ -40,6 +41,7 @@ pub fn build(profile: &ProfileConfig, api_key: Option<&str>) -> Result<ModelBund
         .filter(|k| !k.trim().is_empty())
         .ok_or_else(|| ModelError::Config("The aggregate profile needs an API key".into()))?;
     let gateway = Arc::new(Gateway {
+        background: None,
         transport: Transport::new(endpoint, Some(key), "authorization")?,
         model: profile.model.clone(),
     });
@@ -70,11 +72,16 @@ impl Gateway {
     ) -> Output<T> {
         let client = self.clone();
         output(ctx.clone(), move |events| async move {
-            let request = |input: Value| {
-                json!({
+            let mut background = client.background.clone();
+            let mut request = |input: Value| {
+                let mut body = json!({
                     "session_id": ctx.session_id, "generation_id":ctx.generation_id,
                     "model":client.model, "input":input
-                })
+                });
+                if let Some(context) = background.take() {
+                    body["conversation_context"] = context.into();
+                }
+                body
             };
             // A brain "finished" closes one turn. The gateway can still have
             // more turns queued after the client has finished sending input.
@@ -89,7 +96,9 @@ impl Gateway {
             if !client.transport.websocket() {
                 while let Some(input) = inputs.try_next().await? {
                     let body = request(input);
-                    if body["input"].get("observation").is_some() || body["input"].get("before").is_some() {
+                    if body["input"].get("observation").is_some()
+                        || body["input"].get("before").is_some()
+                    {
                         crate::debug::request("Vision", &body);
                     }
                     let mut records =
@@ -129,7 +138,7 @@ fn read<T: DeserializeOwned>(value: Value) -> Result<T, ModelError> {
 }
 
 async fn observation(o: Observation) -> Result<Value, ModelError> {
-    let image = jpeg(o.frame, u32::MAX).await?;
+    let image = jpeg(o.frame, u32::MAX, None).await?;
     Ok(json!({
         "observation_id":o.observation_id, "bounds":o.bounds, "monitors":o.monitors,
         "active_window":o.active_window, "pointer":o.pointer, "jpeg":image
@@ -153,6 +162,20 @@ impl Speech for Gateway {
 }
 
 impl Brain for Gateway {
+    fn open_session(
+        &self,
+        ctx: Ctx,
+        input: Input<BrainInput>,
+        _: Option<super::LiveCheckpoint>,
+        context: super::ConversationContext,
+    ) -> Output<BrainEvent> {
+        let client = Self {
+            background: context.background(),
+            ..self.clone()
+        };
+        Brain::open(&client, ctx, input)
+    }
+
     fn open(&self, ctx: Ctx, input: Input<BrainInput>) -> Output<BrainEvent> {
         let inputs = input.then(|input| async move {
             Ok(match input {
@@ -168,6 +191,10 @@ impl Brain for Gateway {
         }).boxed();
         self.exchange(ctx, "/brain", inputs, |ctx, mut value| {
             Ok(match value["type"].as_str() {
+                Some("input_transcript") => BrainEvent::LiveTranscript {
+                    text: read(value["text"].take())?,
+                    finished: value["finished"].as_bool().unwrap_or(true),
+                },
                 Some("text_delta") => BrainEvent::TextDelta(read(value["text"].take())?),
                 Some("audio") => BrainEvent::Audio(read(value["pcm"].take())?),
                 Some("interrupted") => BrainEvent::Interrupted,

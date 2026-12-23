@@ -23,9 +23,11 @@ struct Request {
     bounds: Rect,
     query: String,
     generation: u64,
+    exact_only: bool,
+    focus_only: bool,
     ttl: Duration,
     deadline: Instant,
-    reply: oneshot::Sender<Option<Location>>,
+    reply: oneshot::Sender<Option<(Location, bool)>>,
 }
 
 struct Cached {
@@ -40,8 +42,50 @@ struct Cached {
 }
 
 pub(crate) async fn locate(o: &Observation, query: &str, generation: u64) -> Option<Location> {
+    lookup(o, query, generation, false).await
+}
+
+pub(crate) async fn lookup(
+    o: &Observation,
+    query: &str,
+    generation: u64,
+    exact_only: bool,
+) -> Option<Location> {
+    if query.trim().is_empty() || query.len() > 256 {
+        return None;
+    }
+    request(o, query, generation, exact_only, false)
+        .await
+        .map(|(location, _)| location)
+}
+
+pub(crate) async fn editor_focused(o: &Observation, generation: u64) -> bool {
+    let start = Instant::now();
+    let valid = request(o, "", generation, false, true).await.is_some();
+    crate::debug::time("Editor focus", start.elapsed());
+    valid
+}
+
+/// Only the match result leaves the COM worker. An unavailable search is
+/// distinct from knowing that the requested literal is absent.
+pub(crate) async fn contains_text(o: &Observation, generation: u64, text: &str) -> Option<bool> {
+    if text.trim().is_empty() || text.len() > 16_384 {
+        return None;
+    }
+    request(o, text, generation, false, true)
+        .await
+        .map(|(_, matched)| matched)
+}
+
+async fn request(
+    o: &Observation,
+    query: &str,
+    generation: u64,
+    exact_only: bool,
+    focus_only: bool,
+) -> Option<(Location, bool)> {
     let p = crate::performance::current()?;
-    if !p.automation || query.trim().is_empty() || query.len() > 256 {
+    if !p.automation {
         return None;
     }
     let window = o.active_window.clone()?;
@@ -61,8 +105,14 @@ pub(crate) async fn locate(o: &Observation, query: &str, generation: u64) -> Opt
             source: std::sync::Arc::downgrade(&o.frame),
             window,
             bounds: o.bounds,
-            query: query.trim().to_owned(),
+            query: if focus_only {
+                query.to_owned()
+            } else {
+                query.trim().to_owned()
+            },
             generation,
+            exact_only,
+            focus_only,
             ttl: Duration::from_millis(u64::from(p.cache_ms.min(2000))),
             deadline: start + budget,
             reply,
@@ -90,7 +140,9 @@ fn run(rx: mpsc::Receiver<Request>) {
                 if request.reply.is_closed() || Instant::now() >= request.deadline {
                     continue;
                 }
-                let answer = resolve(&api, &request, &mut cache);
+                let mut matched = false;
+                let answer = resolve(&api, &request, &mut cache, &mut matched)
+                    .map(|location| (location, matched));
                 let _ = request.reply.send(answer);
             }
         }
@@ -115,13 +167,99 @@ fn rank(name: &str, id: &str, query: &str) -> Option<u8> {
     label.trim_end().eq_ignore_ascii_case(query).then_some(2)
 }
 
-fn resolve(api: &IUIAutomation, req: &Request, cache: &mut Option<Cached>) -> Option<Location> {
+fn resolve(
+    api: &IUIAutomation,
+    req: &Request,
+    cache: &mut Option<Cached>,
+    matched: &mut bool,
+) -> Option<Location> {
     // SAFETY: all interfaces are owned by this worker, and the foreground
     // handle is borrowed only for the duration of the query.
     unsafe {
         let hwnd = GetForegroundWindow();
         if hwnd.0.is_null() || format!("{:p}", hwnd.0) != req.window.id {
             return None;
+        }
+        if req.focus_only {
+            // Reject password, disabled, read-only and offscreen controls before searching.
+            let element = api.GetFocusedElement().ok()?;
+            let kind = element.CurrentControlType().ok()?;
+            if !element.CurrentHasKeyboardFocus().ok()?.as_bool()
+                || !element.CurrentIsEnabled().ok()?.as_bool()
+                || element.CurrentIsPassword().ok()?.as_bool()
+                || element.CurrentIsOffscreen().ok()?.as_bool()
+            {
+                return None;
+            }
+            let writable = if let Ok(pattern) =
+                element.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+            {
+                !pattern.CurrentIsReadOnly().ok()?.as_bool()
+            } else {
+                // A document exposing only TextPattern can also be a read-only web page.
+                let editor = kind == UIA_EditControlTypeId
+                    || (kind == UIA_DocumentControlTypeId
+                        && element
+                            .CurrentClassName()
+                            .ok()?
+                            .to_string()
+                            .to_ascii_lowercase()
+                            .starts_with("richedit"));
+                editor
+                    && element
+                        .GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+                        .is_ok()
+            };
+            if !writable || GetForegroundWindow() != hwnd {
+                return None;
+            }
+            let b = element.CurrentBoundingRectangle().ok()?;
+            let x = b.left.max(req.bounds.x);
+            let y = b.top.max(req.bounds.y);
+            if x >= b.right || y >= b.bottom {
+                return None;
+            }
+            let point = NormPoint::from_pixel(req.bounds, x, y).ok()?;
+            if !req.query.is_empty() {
+                let literal = req.query.replace("\r\n", "\n");
+                let windows_literal = literal.replace('\n', "\r\n");
+                // Standard Win32 EDIT controls can expose ValuePattern but no
+                // searchable TextPattern. Compare locally and drop the BSTR here.
+                if kind == UIA_EditControlTypeId
+                    && element
+                        .CurrentClassName()
+                        .ok()?
+                        .to_string()
+                        .eq_ignore_ascii_case("edit")
+                    && let Ok(value) =
+                        element.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+                {
+                    let buffer = value.CurrentValue().ok()?;
+                    let needle: Vec<u16> = windows_literal.encode_utf16().collect();
+                    *matched = buffer.windows(needle.len()).any(|part| part == needle);
+                } else {
+                    let pattern = element
+                        .GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+                        .ok()?;
+                    let range = pattern.DocumentRange().ok()?;
+                    let text = windows::core::BSTR::from(literal.as_str());
+                    *matched = range.FindText(&text, false, false).is_ok()
+                        || (windows_literal != literal
+                            && range
+                                .FindText(
+                                    &windows::core::BSTR::from(windows_literal.as_str()),
+                                    false,
+                                    false,
+                                )
+                                .is_ok());
+                }
+                if GetForegroundWindow() != hwnd
+                    || !element.CurrentHasKeyboardFocus().ok()?.as_bool()
+                {
+                    return None;
+                }
+            }
+            return Some((point, req.bounds));
         }
         let validate = |element: &IUIAutomationElement| -> Option<(u8, Location)> {
             if !element.CurrentIsEnabled().ok()?.as_bool()
@@ -134,6 +272,9 @@ fn resolve(api: &IUIAutomation, req: &Request, cache: &mut Option<Cached>) -> Op
             let id = element.CurrentAutomationId().ok()?.to_string();
             // A provider must see the actionable label for local review.
             let score = rank(&name, &id, &req.query)?;
+            if req.exact_only && score != 3 {
+                return None;
+            }
             let rect = element.CurrentBoundingRectangle().ok()?;
             let width = u32::try_from(rect.right.checked_sub(rect.left)?).ok()?;
             let height = u32::try_from(rect.bottom.checked_sub(rect.top)?).ok()?;
@@ -156,7 +297,9 @@ fn resolve(api: &IUIAutomation, req: &Request, cache: &mut Option<Cached>) -> Op
             };
             Some((score, (point, rect)))
         };
-        if let Some(c) = cache.take() {
+        if !req.exact_only
+            && let Some(c) = cache.take()
+        {
             let reason = if c.generation != req.generation {
                 "UIA generation changed"
             } else if c.window != req.window || c.bounds != req.bounds {

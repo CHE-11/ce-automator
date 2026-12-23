@@ -167,6 +167,7 @@ pub enum SessionState {
 /// Read-only output for a local session. Transports choose how to display it.
 #[derive(Clone, Debug)]
 pub enum SessionEvent {
+    ConversationCleared,
     State(SessionState),
     Text(String),
     Error(String),
@@ -254,6 +255,7 @@ enum Control {
     Status(Reply<ControlStatus>),
     Subscribe(Reply<broadcast::Receiver<SessionEvent>>),
     Command(String, Reply<()>),
+    ClearConversation(Reply<()>),
     Stop(Reply<()>),
     Interrupt(Envelope, Update, Reply<ResultMsg>),
     Confirm(u64, Reply<ResultMsg>),
@@ -379,6 +381,10 @@ impl ControlHandle {
 
     pub async fn resume(&self) -> Result<(), ControlError> {
         ask(&self.controls, Control::Resume).await
+    }
+
+    pub async fn clear_conversation(&self) -> Result<(), ControlError> {
+        ask(&self.controls, Control::ClearConversation).await
     }
 
     pub async fn stop(&self) -> Result<(), ControlError> {

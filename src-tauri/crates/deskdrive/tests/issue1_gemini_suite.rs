@@ -359,7 +359,7 @@ async fn malformed_arguments_point_to_the_field_and_never_consume_a_sequence_num
         ),
         (
             "click",
-            json!({"target":{"query":"ok","point":{"x":1,"y":1}}}),
+            json!({"target":{"query":"ok","point":{"x":1,"y":1},"extra":true}}),
             "exactly one",
         ),
         ("click", json!({"target":"ok","button":"PRIVATE"}), "button"),

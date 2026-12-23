@@ -8,6 +8,23 @@ use futures::{StreamExt, stream};
 
 use super::{Ctx, Input, ModelError, Output, Pcm, ProfileConfig, Speech, SpeechEvent};
 
+pub(crate) fn append_wav(bytes: &mut Vec<u8>, pcm: &[i16], rate: u32) {
+    let size = (pcm.len() * 2) as u32;
+    bytes.extend(b"RIFF");
+    bytes.extend((36 + size).to_le_bytes());
+    bytes.extend(b"WAVEfmt ");
+    bytes.extend(16_u32.to_le_bytes());
+    bytes.extend(1_u16.to_le_bytes()); // PCM
+    bytes.extend(1_u16.to_le_bytes()); // mono
+    bytes.extend((rate).to_le_bytes());
+    bytes.extend((rate * 2).to_le_bytes());
+    bytes.extend(2_u16.to_le_bytes());
+    bytes.extend(16_u16.to_le_bytes());
+    bytes.extend(b"data");
+    bytes.extend(size.to_le_bytes());
+    bytes.extend(pcm.iter().flat_map(|s| s.to_le_bytes()));
+}
+
 /// Already-transcribed input bypasses STT. Speech::open accepts only PCM, so
 /// passthrough also forwards raw audio unchanged for an audio-capable brain.
 pub fn passthrough(text: impl Into<String>) -> SpeechEvent {

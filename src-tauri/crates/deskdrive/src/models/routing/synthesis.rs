@@ -47,9 +47,18 @@ impl Default for Preferences {
 
 impl Preferences {
     pub fn apply(&self, models: &mut ModelBundle, text_only: bool) -> Result<(), &'static str> {
-        self.apply_with_key(models,text_only,secret("OPENAI_API_KEY").map(|s| s.0.clone()))
+        self.apply_with_key(
+            models,
+            text_only,
+            secret("OPENAI_API_KEY").map(|s| s.0.clone()),
+        )
     }
-    pub fn apply_with_key(&self, models: &mut ModelBundle, text_only: bool, key: Option<String>) -> Result<(), &'static str> {
+    pub fn apply_with_key(
+        &self,
+        models: &mut ModelBundle,
+        text_only: bool,
+        key: Option<String>,
+    ) -> Result<(), &'static str> {
         if text_only || self.provider == "disabled" {
             mute(models);
         } else if !self.provider.is_empty() {
@@ -165,6 +174,19 @@ struct Spoken {
 }
 
 impl Brain for Spoken {
+    fn open_session(
+        &self,
+        ctx: Ctx,
+        input: Input<BrainInput>,
+        checkpoint: Option<crate::models::LiveCheckpoint>,
+        context: crate::models::ConversationContext,
+    ) -> Output<BrainEvent> {
+        let events = self
+            .inner
+            .open_session(ctx.clone(), input, checkpoint, context);
+        self.synthesize(ctx, events)
+    }
+
     fn open(&self, ctx: Ctx, input: Input<BrainInput>) -> Output<BrainEvent> {
         let events = self.inner.open(ctx.clone(), input);
         self.synthesize(ctx, events)

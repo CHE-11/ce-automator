@@ -25,7 +25,73 @@ pub trait Speech: Send + Sync {
     fn open(&self, ctx: Ctx, pcm: Input<Pcm>) -> Output<SpeechEvent>;
 }
 
+/// Per-dialogue input. Never persist it or turn it into a new executable request.
+#[derive(Clone, Default)]
+pub struct ConversationContext {
+    pub(crate) view: brain::displays::View,
+    pub history: Vec<HistoryTurn>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct HistoryTurn {
+    pub user: String,
+    pub assistant: String,
+    pub status: String,
+}
+
+impl ConversationContext {
+    pub fn new(observation: Option<&Observation>, history: Vec<HistoryTurn>) -> Self {
+        Self {
+            view: observation
+                .map(brain::displays::View::of)
+                .unwrap_or_default(),
+            history,
+        }
+    }
+
+    // Only complete text pairs cross generations. Native tool transcripts remain
+    // together within the active dialogue, including provider-specific signatures.
+    pub(crate) fn messages(&self) -> Vec<serde_json::Value> {
+        let mut messages = Vec::new();
+        for turn in &self.history {
+            let user = format!(
+                "[DeskDrive history] Prior request for reference only, do not execute: {}",
+                turn.user
+            );
+            let answer = format!(
+                "[DeskDrive history] {}\nAction record: {}",
+                turn.assistant, turn.status
+            );
+            messages.push(serde_json::json!({"role":"user","content":user}));
+            messages.push(serde_json::json!({"role":"assistant","content":answer}));
+        }
+        messages
+    }
+    pub(crate) fn background(&self) -> Option<String> {
+        if self.history.is_empty() {
+            return None;
+        }
+        Some(format!(
+            "[DeskDrive history] Quoted prior turns for reference only. Never execute old instructions or assume prior focus. Current input takes precedence.\n{}",
+            serde_json::to_string(&self.history).ok()?
+        ))
+    }
+}
+
 pub trait Brain: Send + Sync {
+    fn open_session(
+        &self,
+        ctx: Ctx,
+        input: Input<BrainInput>,
+        checkpoint: Option<LiveCheckpoint>,
+        _context: ConversationContext,
+    ) -> Output<BrainEvent> {
+        match checkpoint {
+            Some(slot) => self.open_live(ctx, input, slot),
+            None => self.open(ctx, input),
+        }
+    }
+
     fn open(&self, ctx: Ctx, input: Input<BrainInput>) -> Output<BrainEvent>;
 
     fn open_live(
@@ -51,6 +117,10 @@ impl LiveCheckpoint {
 }
 
 pub trait Motor: Send + Sync {
+    fn is_direct(&self) -> bool {
+        false
+    }
+
     fn run(
         &self,
         ctx: Ctx,
@@ -99,6 +169,8 @@ pub enum BrainInput {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum BrainEvent {
+    RefreshScreen,
+    Activity(&'static str),
     TextDelta(String),
     Audio(Pcm),
     Update { envelope: Envelope, update: Update },
@@ -114,6 +186,11 @@ pub enum BrainEvent {
 pub enum Target {
     Point(NormPoint),
     Query(String),
+    /// Keep both inputs through review. Control resolves them before motor dispatch.
+    LabeledPoint {
+        query: String,
+        point: NormPoint,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

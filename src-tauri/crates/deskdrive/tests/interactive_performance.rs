@@ -1,4 +1,6 @@
 //! This process owns its interactive preferences. Other suites keep library defaults.
+#[path = "interactive_performance/displays.rs"]
+mod displays;
 #[path = "models_motor_fixtures.rs"]
 pub mod fixture;
 #[path = "interactive_performance/live.rs"]
@@ -523,6 +525,58 @@ async fn voice_releases_an_active_drag_and_stops_the_next_click() {
 }
 
 #[tokio::test]
+async fn mid_sentence_pauses_preserve_every_sample_on_one_connection() {
+    let _guard = SESSION.lock().await;
+    performance::Preferences::default().apply();
+    let io = duplex();
+    let control = io.start().await;
+    let mic = io.microphones.lock().unwrap()[0].clone();
+    let mut expected = Vec::new();
+    for (level, packets) in [
+        (120, 10),
+        (450, 5),
+        (0, 20),
+        (2100, 9),
+        (0, 10),
+        (1600, 5),
+        (1700, 1),
+    ] {
+        for _ in 0..packets {
+            let packet = vec![level; 320];
+            expected.extend_from_slice(&packet);
+            mic.unbounded_send(packet).unwrap();
+        }
+    }
+    until(|| {
+        io.brain_inputs
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|input| matches!(input, BrainInput::Audio(pcm) if pcm.last() == Some(&1700)))
+    })
+    .await;
+    let received: Vec<_> = io
+        .brain_inputs
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|input| {
+            if let BrainInput::Audio(pcm) = input {
+                Some(pcm)
+            } else {
+                None
+            }
+        })
+        .flatten()
+        .copied()
+        .collect();
+    assert_eq!(io.brains.lock().unwrap().len(), 1);
+    assert_eq!(received.len(), expected.len());
+    assert_eq!(received, expected);
+    control.stop().await.unwrap();
+}
+
+#[tokio::test]
 async fn immediate_reply_ignores_speaker_echo_but_allows_barge_in_without_silence() {
     let _guard = SESSION.lock().await;
     performance::Preferences::default().apply();
@@ -592,7 +646,7 @@ async fn local_speech_preempts_a_blocked_sequence_without_provider_ack() {
             .lock()
             .unwrap()
             .iter()
-            .any(|b| matches!(b,BrainInput::Audio(p) if p.len()==2560 && p.ends_with(&[2048;960])))
+            .any(|b| matches!(b,BrainInput::Audio(p) if p.len() == 4160 && p.starts_with(&[0; 3200]) && p.ends_with(&[2048; 960])))
     })
     .await;
     assert!(old.cancellation_token.is_cancelled());
@@ -685,6 +739,45 @@ async fn dashboard_reads_bounded_counters_without_resetting_them() {
     println!("Mean single-stage report time {:?}", start.elapsed() / 1000);
     performance::reset();
     assert!(performance::report().rows.is_empty());
+}
+
+#[tokio::test]
+async fn uncertain_paragraph_is_dispatched_only_once() {
+    use deskdrive::desktop::Primitive;
+    let _guard = SESSION.lock().await;
+    performance::Preferences::default().apply();
+    let io = Arc::new(Harness::default());
+    let control = io.start().await;
+    let text = "\nI will be late tonight, but don't wait up for me.";
+    control
+        .command(format!("Add a new paragraph{text}"))
+        .await
+        .unwrap();
+    until(|| !io.brains.lock().unwrap().is_empty()).await;
+    let (_, brain) = io.brains.lock().unwrap()[0].clone();
+    for i in 1..=2 {
+        let mut e = envelope(&control.status().await.unwrap());
+        e.command_id = format!("entry-{i}");
+        brain
+            .unbounded_send(BrainEvent::Update {
+                envelope: e,
+                update: Update::Ready(Action::Text(text.into())),
+            })
+            .unwrap();
+        until(|| {
+            io.brain_inputs
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|v| matches!(v, BrainInput::ToolResult { .. }))
+                .count()
+                == i
+        })
+        .await;
+    }
+    let applied = io.applied.lock().unwrap();
+    assert_eq!(applied.len(), 1);
+    assert_eq!(applied[0].1, Primitive::Text(text.into()));
 }
 
 #[tokio::test]

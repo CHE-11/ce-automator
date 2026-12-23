@@ -19,7 +19,7 @@ const panels = [
   ["Performance", Activity, "Adjust speech detection, desktop capture and action timing."],
   ["Models", Cpu, "Route requests to the right model for each task."],
   ["Speech output", Volume2, "Choose how DeskDrive reads replies aloud."],
-  ["Appearance", Monitor, "Position and size the floating controls."],
+  ["Appearance", Monitor, "Customize the floating controls and focus border."],
   ["Credentials", KeyRound, "Save API keys and assign them to model profiles."],
   ["Advanced", Braces, "Edit the underlying routing configuration."],
   ["Debug", Bug, "Inspect model requests and streaming responses as they arrive."],
@@ -92,6 +92,7 @@ function Preferences({ saved }: { saved: DeskDriveConfig }) {
        name !== "Performance" && name !== "Models" && "rounded-xl border border-zinc-800 bg-zinc-900/60 p-5")}>
       {name==="Debug" && <DeskDriveDebug />}
       {name==="Voice" && <>
+       <p id="desk-drive-memory" className="text-sm text-zinc-400">DeskDrive keeps up to 20 recent exchanges in memory and shares relevant turns with the selected model. Pause keeps your place. Clear conversation in the HUD pauses DeskDrive and forgets the conversation. Stop ends the session and clears its memory.</p>
        <div id="desk-drive-audio-header" className="flex items-center justify-between gap-3">
         <h3 id="desk-drive-audio-heading" className="font-semibold text-white">Voice and audio</h3>
         <Toggle id="desk-drive-audio-input" aria-label="Audio input" checked={!draft.textOnly}
@@ -137,6 +138,26 @@ function Preferences({ saved }: { saved: DeskDriveConfig }) {
    <label id="desk-drive-offset-label">Distance from edge {draft.offset}px <input id="desk-drive-offset" type="range" min="0" max="500" value={draft.offset} onChange={e=>update({offset:+e.target.value})}/></label>
    <DeskDriveSwitch id="desk-drive-bottom" label="Place at bottom" checked={draft.bottom} onChange={bottom=>update({bottom})} />
    <div id="desk-drive-preview" className="mx-auto rounded-xl border border-zinc-700 bg-zinc-950 px-4 py-2 text-emerald-400" style={{fontSize:draft.scale*0.14}}>● Listening　 ▂▅▇▃▆▂　　 Pause　 Stop</div>
+   <div id="desk-drive-focus" className="space-y-4 border-t border-white/10 pt-5">
+     <DeskDriveSwitch id="desk-drive-focus-border" label="Focus border" checked={draft.focusBorder} onChange={focusBorder=>update({focusBorder})}/>
+     <p id="desk-drive-focus-help" className="text-sm text-zinc-400">Outline the screen or window selected in the HUD.</p>
+     <fieldset id="desk-drive-focus-options" disabled={!draft.focusBorder} className="flex flex-wrap items-center gap-6 disabled:opacity-50">
+       <label id="desk-drive-color-label" className="flex items-center gap-2">Color
+         <input id="desk-drive-border-color" className="h-8 w-10 cursor-pointer rounded bg-transparent" type="color"
+           value={draft.focusBorderColor} onChange={event=>update({focusBorderColor:event.target.value})}/>
+         <span id="desk-drive-color-value" className="font-mono text-xs">{draft.focusBorderColor}</span>
+       </label>
+       <label id="desk-drive-width-label" className="flex items-center gap-3">Width
+         <input id="desk-drive-border-width" type="range" min="1" max="12" value={draft.focusBorderWidth}
+           onChange={event=>update({focusBorderWidth:+event.target.value})}/>
+         <span id="desk-drive-width-value" className="w-10 tabular-nums">{draft.focusBorderWidth}px</span>
+       </label>
+     </fieldset>
+     <div id="desk-drive-border-preview" className="grid h-24 place-items-center rounded-lg bg-zinc-950 text-xs text-zinc-400"
+       style={{boxShadow:draft.focusBorder ? `inset 0 0 0 ${draft.focusBorderWidth}px ${draft.focusBorderColor}` : "none"}}>
+       {draft.focusBorder ? "Selected window" : "Border off"}
+     </div>
+   </div>
       </>}
       {name==="Credentials" && <DeskDriveCredentials
         config={draft}

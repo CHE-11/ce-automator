@@ -5,7 +5,7 @@ use std::{
     collections::VecDeque,
     sync::{
         Mutex,
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -79,7 +79,7 @@ impl AudioBackend for CpalAudio {
         let (tx, rx) = mpsc::channel(QUEUE_DEPTH);
         tokio::spawn(async move {
             let (failed, mut errors) = mpsc::channel(1);
-            let error = match microphone(None, tx.clone(), failed) {
+            let error = match microphone(None, tx.clone(), failed, None) {
                 Err(error) => error,
                 Ok(_stream) => tokio::select! {
                     _ = tx.closed() => return,
@@ -160,11 +160,12 @@ fn microphone(
     device: Option<Device>,
     tx: mpsc::Sender<Result<Pcm, AudioError>>,
     failed: mpsc::Sender<AudioError>,
+    muted: Option<Arc<AtomicBool>>,
 ) -> Result<Stream, AudioError> {
     let device = device
         .or_else(|| cpal::default_host().default_input_device())
         .ok_or_else(|| unavailable(std::io::ErrorKind::NotFound))?;
-    let stream = build_stream!(input, &device, device.default_input_config(), tx, failed);
+    let stream = build_stream!(input, &device, device.default_input_config(), tx, failed, muted);
     stream.play().map_err(unavailable)?;
     Ok(stream)
 }
@@ -174,6 +175,7 @@ fn input<T: SizedSample>(
     config: StreamConfig,
     tx: mpsc::Sender<Result<Pcm, AudioError>>,
     failed: mpsc::Sender<AudioError>,
+    muted: Option<Arc<AtomicBool>>,
 ) -> Result<Stream, cpal::Error>
 where
     f32: FromSample<T>,
@@ -184,10 +186,12 @@ where
     device.build_input_stream(
         config,
         move |data: &[T], _| {
+            // Silence muted samples before buffering, even if unmuted before delivery.
+            let silent = muted.as_ref().is_some_and(|flag| flag.load(Ordering::Relaxed));
             for frame in data.chunks_exact(channels) {
                 let mono =
                     frame.iter().map(|&s| f32::from_sample(s)).sum::<f32>() / channels as f32;
-                resample.push(mono, |sample| {
+                resample.push(if silent { 0.0 } else { mono }, |sample| {
                     packet.push(i16::from_sample(sample));
                     if packet.len() == CAPTURE_SAMPLES {
                         // Never block the hardware callback on a slow consumer.

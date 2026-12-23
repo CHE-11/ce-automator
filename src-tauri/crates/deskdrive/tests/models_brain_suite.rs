@@ -48,6 +48,7 @@ fn frame(id: u64, width: u32, height: u32) -> BrainInput {
                 height,
             },
             frame: Arc::new(image::RgbaImage::new(width, height)),
+            source: Default::default(),
             monitors: vec![],
             active_window: None,
             pointer: None,
@@ -1617,7 +1618,13 @@ async fn desktop_tools_map_annotations_and_semantic_intents_without_executing_th
             .chat(&[json!({"tool_calls":calls})], "tool_calls")
             .await;
     });
-    let events = run(&*model, vec![BrainInput::Text("show me".into())]).await;
+    // The label is relative to the current image. Keep the mapping test
+    // independent of the separate no-screen rejection case.
+    let events = run(
+        &*model,
+        vec![BrainInput::Text("show me".into()), frame(42, 320, 180)],
+    )
+    .await;
     assert!(
         matches!(&events[0],BrainEvent::Update{update:Update::SemanticAction{intent,..},..} if intent=="focus_window")
     );
@@ -2633,6 +2640,76 @@ async fn live_with_first_frame() -> (
         } => ws,
     };
     (ws, tx, events)
+}
+
+#[tokio::test]
+async fn live_inspection_times_out_instead_of_acknowledging_an_unrelated_frame() {
+    let (mut ws, tx, mut events) = live_with_first_frame().await;
+    send(
+        &mut ws,
+        json!({"toolCall":{"functionCalls":[{"id":"look","name":"inspect","args":{}}]}}),
+    )
+    .await;
+    assert!(matches!(
+        events.try_next().await.unwrap(),
+        Some(BrainEvent::Update { .. })
+    ));
+    tx.unbounded_send(feedback("look", executed())).unwrap();
+    tx.unbounded_send(frame(43, 32, 8)).unwrap();
+    let client = tokio::spawn(events.try_collect::<Vec<_>>());
+    assert!(receive(&mut ws).await["realtimeInput"]["video"].is_object());
+    let answer = receive(&mut ws).await;
+    let result = &answer["toolResponse"]["functionResponses"][0];
+    assert_eq!(result["id"], "look");
+    assert_eq!(result["response"]["result"]["status"], "failed");
+    ws.close(None).await.unwrap();
+    client.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn live_inspection_sends_matching_frame_before_receipt_and_keeps_turn_open() {
+    let (mut ws, tx, mut events) = live_with_first_frame().await;
+    send(
+        &mut ws,
+        json!({"toolCall":{"functionCalls":[{"id":"look","name":"inspect","args":{}}]}}),
+    )
+    .await;
+    send(&mut ws, json!({"serverContent":{"turnComplete":true}})).await;
+    assert!(matches!(
+        events.try_next().await.unwrap(),
+        Some(BrainEvent::Update { .. })
+    ));
+    tx.unbounded_send(feedback("look", executed())).unwrap();
+    tx.unbounded_send(frame(42, 24, 8)).unwrap();
+    tx.unbounded_send(frame(43, 32, 8)).unwrap();
+    tx.unbounded_send(BrainInput::Audio(vec![1])).unwrap();
+    let client = tokio::spawn(events.try_collect::<Vec<_>>());
+    assert!(receive(&mut ws).await["realtimeInput"]["audio"].is_object());
+    let image = receive(&mut ws).await;
+    let data = image["realtimeInput"]["video"]["data"].as_str().unwrap();
+    assert_eq!(
+        image::load_from_memory(&STANDARD.decode(data).unwrap())
+            .unwrap()
+            .width(),
+        24
+    );
+    let answer = receive(&mut ws).await;
+    let result = &answer["toolResponse"]["functionResponses"][0];
+    assert_eq!(result["id"], "look");
+    assert_eq!(result["response"]["result"]["observation_id"], 42);
+    send(
+        &mut ws,
+        json!({"serverContent":{"outputTranscription":{"text":"Calendar"},"turnComplete":true}}),
+    )
+    .await;
+    ws.close(None).await.unwrap();
+    assert_eq!(
+        client.await.unwrap().unwrap(),
+        [
+            BrainEvent::TextDelta("Calendar".into()),
+            BrainEvent::Finished
+        ]
+    );
 }
 
 #[test]

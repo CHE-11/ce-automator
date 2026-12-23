@@ -8,6 +8,10 @@ export function deskDriveDebug(action: "read" | "start" | "stop" | "clear", revi
   return invoke<DeskDriveDebugFeed | null>("desk_drive_debug", { action, revision });
 }
 
+export function deskDriveDebugAudio(audioId: number) {
+  return invoke<string | null>("desk_drive_debug", { action: "audio", audioId });
+}
+
 export function deskDriveDebugImage(imageId: number) {
   return invoke<string | null>("desk_drive_debug", { action: "image", imageId });
 }
@@ -25,7 +29,7 @@ export function removeDeskDriveKey(slot: string) {
 }
 
 export function deskDrive<A extends DeskDriveAction>(action: A, id?: number, value?: string) {
-  return invoke<A extends "inputLevels" ? Record<string, number> | null : A extends "devices" ? [string,string][] : A extends "meter" ? DeskDriveMicResult : A extends "test" ? string : A extends "status" | "start" ? DeskDriveSession : void>("desk_drive", {action, id, value});
+  return invoke<A extends "inputLevels" ? Record<string, number> | null : A extends "devices" | "sources" ? [string,string][] : A extends "meter" ? DeskDriveMicResult : A extends "test" ? string : A extends "status" | "start" ? DeskDriveSession : void>("desk_drive", {action, id, value});
 }
 export function onDeskDriveMicTest(handler: (update: DeskDriveMicUpdate) => void) {
   return getCurrentWebview().listen<DeskDriveMicUpdate>("deskdrive-mic-test", event => handler(event.payload));

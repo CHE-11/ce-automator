@@ -30,10 +30,10 @@ const groups = [
   {
     id: "capture", title: "Screen capture", icon: Monitor,
     items: [
-      { key: "region", label: "Capture area", help: "Choose which part of the desktop the model can see.",
+      { key: "region", label: "Capture area", help: "Choose All displays to send a separate image for each monitor. Gemini Live starts with the active monitor and sends up to one image per second.",
         options: [[0, "All displays"], [1, "Active monitor"], [2, "Active window"], [3, "Pointer region"]] },
-      { key: "resolution", label: "Maximum resolution", help: "Limit the longest edge of each image. Automatic uses the model’s limit.",
-        options: [[0, "Automatic"], [768, "768 px"], [1024, "1,024 px"], [1536, "1,536 px"]] },
+      { key: "resolution", label: "Maximum resolution", help: "Native resolution preserves screen detail. Choose a smaller limit for the longest edge of each image to reduce bandwidth.",
+        options: [[0, "Native"], [768, "768 px"], [1024, "1,024 px"], [1536, "1,536 px"]] },
       { key: "reuse", label: "Reuse unchanged images", help: "Skip processing the same screenshot again when nothing has changed." },
     ],
   },

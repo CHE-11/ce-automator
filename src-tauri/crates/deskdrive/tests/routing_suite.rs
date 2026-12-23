@@ -31,12 +31,21 @@ fn browser_destination_tracks_the_actual_transport() {
     let mut profile = ProfileConfig {
         adapter: "openai-transcribe".into(),
         model: Some("gpt-live-transcribe".into()),
-        endpoint: None, api_key_env: None, thinking: None, reasoning_effort: None,
+        endpoint: None,
+        api_key_env: None,
+        thinking: None,
+        reasoning_effort: None,
     };
-    assert_eq!(destination(&profile).unwrap(), ("OpenAI", "wss://api.openai.com".into()));
+    assert_eq!(
+        destination(&profile).unwrap(),
+        ("OpenAI", "wss://api.openai.com".into())
+    );
     profile.endpoint = Some("https://other.invalid:8443/v1".into());
     profile.api_key_env = Some("OPENAI_API_KEY".into());
-    assert_eq!(destination(&profile).unwrap(), ("", "wss://other.invalid:8443".into()));
+    assert_eq!(
+        destination(&profile).unwrap(),
+        ("", "wss://other.invalid:8443".into())
+    );
     profile.endpoint = Some("http://localhost:8080".into());
     assert!(destination(&profile).is_err());
 }
@@ -124,6 +133,7 @@ fn screen(id: u64) -> Observation {
             height: 4,
         },
         frame: Arc::new(image::RgbaImage::new(8, 4)),
+        source: Default::default(),
         monitors: vec![],
         active_window: None,
         pointer: None,

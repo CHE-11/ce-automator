@@ -17,6 +17,7 @@ impl RepeatGuard {
             .as_ref()
             .is_some_and(|last| identical(last, update))
         {
+            crate::performance::count("Repeated desktop action");
             self.streak = self.streak.saturating_add(1);
         } else {
             self.streak = 1;
@@ -34,12 +35,12 @@ fn identical(a: &Update, b: &Update) -> bool {
     match (a, b) {
         (
             Update::Ready(Action::Click {
-                target: Target::Point(a),
+                target: Target::Point(a) | Target::LabeledPoint { point: a, .. },
                 button: a_button,
                 count: a_count,
             }),
             Update::Ready(Action::Click {
-                target: Target::Point(b),
+                target: Target::Point(b) | Target::LabeledPoint { point: b, .. },
                 button: b_button,
                 count: b_count,
             }),
@@ -153,7 +154,7 @@ pub(super) fn classify(update: &Update, review_id: u64, timeout: Duration) -> Ga
         Update::Ready(Action::Text(text)) => shell(text),
         Update::Ready(
             Action::Click {
-                target: Target::Query(label),
+                target: Target::Query(label) | Target::LabeledPoint { query: label, .. },
                 ..
             }
             | Action::Drag {
@@ -188,7 +189,7 @@ pub(super) fn summary(update: &Update) -> String {
         Update::Ready(Action::Key { chord }) => chord.join("+"),
         Update::Ready(Action::Text(text)) => format!("Type {text}"),
         Update::Ready(Action::Click {
-            target: Target::Query(label),
+            target: Target::Query(label) | Target::LabeledPoint { query: label, .. },
             ..
         }) => format!("Click {label}"),
         Update::Ready(Action::Drag {
@@ -209,7 +210,8 @@ pub(super) fn summary(update: &Update) -> String {
 // The human pointer can move independently of the target during confirmation.
 pub(super) fn recheck(before: &Observation, after: &Observation) -> Gate {
     const MAX_CHANNEL_DRIFT: u8 = 8;
-    if before.bounds != after.bounds
+    if before.source != after.source
+        || before.bounds != after.bounds
         || before.monitors != after.monitors
         || before.active_window != after.active_window
         || before.frame.dimensions() != after.frame.dimensions()
@@ -237,6 +239,24 @@ mod tests {
             button,
             count,
         })
+    }
+
+    #[test]
+    fn dual_click_preserves_review_and_repeat_protection() {
+        let update = Update::Ready(Action::Click {
+            target: Target::LabeledPoint {
+                query: "Delete".into(),
+                point: NormPoint { x: 0.5, y: 0.5 },
+            },
+            button: MouseButton::Left,
+            count: 1,
+        });
+        assert!(matches!(
+            classify(&update, 1, Duration::ZERO),
+            Gate::Review { .. }
+        ));
+        assert_eq!(summary(&update), "Click Delete");
+        assert!(identical(&update, &click(0.5, 0.5, MouseButton::Left, 1)));
     }
 
     #[test]

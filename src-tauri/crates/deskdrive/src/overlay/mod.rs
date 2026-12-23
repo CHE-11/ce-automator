@@ -13,6 +13,8 @@ mod native;
 mod render;
 #[cfg(target_os = "windows")]
 mod win32;
+#[cfg(target_os = "windows")]
+pub use win32::display::FocusOverlay;
 #[cfg(target_os = "linux")]
 mod x11;
 
@@ -189,6 +191,7 @@ pub trait Overlay: Send + Sync {
     fn feedback(&self, _cue: HudCue) {}
     /// Live audio can finish transcribing after the running scene is visible.
     fn live_transcript(&self, _text: &str) {}
+    fn activity(&self, _label: &str) {}
     fn hud_diagnostics(&self) -> Option<(f32, CaptureStrategy)> {
         None
     }

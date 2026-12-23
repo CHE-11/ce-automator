@@ -22,6 +22,9 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 struct Session {
+    controller: std::sync::OnceLock<std::sync::Weak<control::ControlHandle>>,
+    focus: std::sync::OnceLock<deskdrive::overlay::FocusOverlay>,
+    desktop: std::sync::OnceLock<Arc<deskdrive::desktop::Win32Desktop>>,
     target: std::sync::atomic::AtomicIsize,
     id: u64,
     view: Mutex<Value>,
@@ -56,7 +59,10 @@ pub fn interrupt() {
     }
 }
 fn settings_route(fragment: &str) -> bool {
-    matches!(fragment.split('?').next(), Some("/settings" | "/desk-drive"))
+    matches!(
+        fragment.split('?').next(),
+        Some("/settings" | "/desk-drive")
+    )
 }
 
 static LAST_FAILURE: Mutex<Option<String>> = Mutex::new(None);
@@ -68,16 +74,23 @@ pub async fn desk_drive_debug(
     action: String,
     revision: Option<u64>,
     image_id: Option<u64>,
+    audio_id: Option<u64>,
 ) -> Result<Value, String> {
     use deskdrive::debug;
-    if crate::guest::active() || !webview.label().starts_with("tab-")
+    if crate::guest::active()
+        || !webview.label().starts_with("tab-")
         || webview.url().ok() != Some(crate::paths::internal_url(&app, "desk-drive"))
     {
         return Err("Open DeskDrive settings to view diagnostics.".into());
     }
     match action.as_str() {
-        "start" => debug::configure_sent_images(true),
-        "stop" => debug::configure_sent_images(false),
+        "start" => debug::configure_sent_media(true),
+        "stop" => debug::configure_sent_media(false),
+        "audio" => {
+            use base64::{Engine, engine::general_purpose::STANDARD};
+            let wav = audio_id.and_then(debug::sent_audio);
+            return Ok(json!(wav.map(|bytes| STANDARD.encode(bytes))));
+        }
         "image" => {
             let image = image_id.and_then(debug::sent_image);
             return Ok(json!(image.as_deref()));
@@ -89,18 +102,35 @@ pub async fn desk_drive_debug(
     let Some((revision, enabled, entries)) = debug::recent_since(revision) else {
         return Ok(Value::Null);
     };
-    let rows: Vec<_> = entries.iter().map(|e| json!({
-        "id": e.id, "turn": e.turn, "request": e.request,
-        "at": e.at.as_millis(), "kind": e.kind, "text": e.text.as_str(),
-        "model": e.model.as_ref(), "elapsed": e.elapsed.map(|d| d.as_millis()),
-        "hasImage": matches!(e.media, Some(debug::Media::Encoded(_))),
-    })).collect();
+    let rows: Vec<_> = entries
+        .iter()
+        .map(|e| {
+            json!({
+                "id": e.id, "turn": e.turn, "request": e.request,
+                "observation":e.observation, "bounds": e.bounds,
+                "at": e.at.as_millis(), "kind": e.kind, "text": e.text.as_str(),
+                "model": e.model.as_ref(), "elapsed": e.elapsed.map(|d| d.as_millis()),
+                "audioMs": match &e.media {
+                    Some(debug::Media::Audio(pcm, rate)) => Some(pcm.len() * 1000 / *rate as usize),
+                    _ => None,
+                },
+                "hasImage": matches!(e.media, Some(debug::Media::Encoded(_))),
+            })
+        })
+        .collect();
     Ok(json!({ "enabled": enabled, "revision": revision, "rows": rows }))
 }
 
 fn notify(app: &AppHandle) {
     for (label, w) in app.webviews() {
-        if label.starts_with("ui") || label == hud::LABEL || (label.starts_with("tab-") && w.url().is_ok_and(|u| u.origin()==crate::paths::app_origin(app).origin() && u.fragment().is_some_and(settings_route))) {
+        if label.starts_with("ui")
+            || label == hud::LABEL
+            || (label.starts_with("tab-")
+                && w.url().is_ok_and(|u| {
+                    u.origin() == crate::paths::app_origin(app).origin()
+                        && u.fragment().is_some_and(settings_route)
+                }))
+        {
             let _ = w.emit_to(tauri::EventTarget::webview(label), "deskdrive-change", ());
         }
     }
@@ -112,11 +142,30 @@ async fn run(
     audio: Arc<dyn AudioBackend>,
 ) -> Result<(), String> {
     let (routes, models) = s.config.models(app)?;
-    let desktop = deskdrive::desktop::platform_desktop().map_err(err)?;
+    let desktop = Arc::new(deskdrive::desktop::Win32Desktop::new().map_err(err)?);
+    s.desktop
+        .set(desktop.clone())
+        .map_err(|_| "Desktop already initialized")?;
     routes.performance.unwrap_or_default().apply();
+    let width = if s.config.focus_border {
+        s.config.focus_border_width
+    } else {
+        0
+    };
+    let rgb = u32::from_str_radix(s.config.focus_border_color.trim_start_matches('#'), 16)
+        .unwrap_or(0x8250e7);
+    let [_, r, g, b] = rgb.to_be_bytes();
+    if let Ok(overlay) = deskdrive::overlay::FocusOverlay::start(desktop.clone(), width, [r, g, b])
+    {
+        let _ = s.focus.set(overlay);
+    }
     let _window = hud::create(app, &s.config)?;
     let h = control::start_control(
-        control::ControlConfig::default().without_motion_pause(),
+        control::ControlConfig {
+            start_paused: true,
+            ..Default::default()
+        }
+        .without_motion_pause(),
         desktop,
         Arc::new(bridge),
         (!s.config.text_only).then(|| audio.clone()),
@@ -124,7 +173,9 @@ async fn run(
     )
     .await
     .map_err(err)?;
+    let h = Arc::new(h);
     let mut events = h.events().await.map_err(err)?;
+    let _ = s.controller.set(Arc::downgrade(&h));
     let mut tick = tokio::time::interval(std::time::Duration::from_millis(100));
     let mut prev = Value::Null;
     loop {
@@ -142,6 +193,12 @@ async fn run(
         if prev["state"]=="terminated"{break}
         },
         e=events.recv()=>match e{
+        Ok(SessionEvent::ConversationCleared)=>s.change(|v|{
+            v["history"]=json!([]);
+            for field in ["answer","command","partial","error","action","activity","turn","review"] {
+                v[field]=Value::Null;
+            }
+        }),
         Ok(SessionEvent::Text(t))=>s.change(|v|{
         let mut text=v["answer"].as_str().unwrap_or_default().to_owned();text.push_str(&t);
         v["answer"]=json!(text.chars().rev().take(8000).collect::<Vec<_>>().into_iter().rev().collect::<String>());
@@ -170,6 +227,9 @@ fn start(app: AppHandle) -> Result<Value, String> {
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let view = json!({"id":id,"state":"starting","history":[],"scale":config.scale,"textOnly":config.text_only,"microphone":config.microphone});
     let s = Arc::new(Session {
+        controller: Default::default(),
+        focus: Default::default(),
+        desktop: Default::default(),
         target: Default::default(),
         id,
         view: Mutex::new(view.clone()),
@@ -238,7 +298,9 @@ pub async fn desk_drive(
                 .unwrap()
                 .as_ref()
                 .map(|s| s.snapshot())
-                .unwrap_or(json!({"id":0,"state":"idle","error":LAST_FAILURE.lock().unwrap().clone()})));
+                .unwrap_or(
+                    json!({"id":0,"state":"idle","error":LAST_FAILURE.lock().unwrap().clone()}),
+                ));
         }
         "start" if ui || settings => {
             *LAST_FAILURE.lock().unwrap() = None;
@@ -251,8 +313,14 @@ pub async fn desk_drive(
         }
         "settings" if hud || settings || ui => {
             let target = "ce://desk-drive";
-            let window = if hud { "main".to_owned() } else { webview.window().label().to_owned() };
-            if let Some(tab) = crate::tabs::snapshot(&app).tabs.iter()
+            let window = if hud {
+                "main".to_owned()
+            } else {
+                webview.window().label().to_owned()
+            };
+            if let Some(tab) = crate::tabs::snapshot(&app)
+                .tabs
+                .iter()
                 .find(|tab| tab.window == window && tab.url == target)
             {
                 crate::tabs::activate(&app, tab.id)?;
@@ -275,7 +343,10 @@ pub async fn desk_drive(
             return Ok(Value::Null);
         }
         "inputLevels" if settings => {
-            let tab = webview.label().strip_prefix("tab-").and_then(|id| id.parse::<u32>().ok());
+            let tab = webview
+                .label()
+                .strip_prefix("tab-")
+                .and_then(|id| id.parse::<u32>().ok());
             if tab.is_none() || tab != crate::tabs::active_in(&app, webview.window().label()) {
                 return Ok(Value::Null);
             }
@@ -325,10 +396,16 @@ pub async fn desk_drive(
         .filter(|s| Some(s.id) == id)
         .ok_or("Session ended")?;
     if hud && matches!(action.as_str(), "command" | "resume" | "confirm") {
-        use windows::Win32::{Foundation::HWND,UI::WindowsAndMessaging::{SetForegroundWindow,GetForegroundWindow}};
+        use windows::Win32::{
+            Foundation::HWND,
+            UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow},
+        };
         let target = s.target.load(Ordering::Relaxed);
         unsafe {
-            if target != 0 && GetForegroundWindow().0 as isize == deskdrive::desktop::BROWSER_HUD.load(Ordering::Acquire) {
+            if target != 0
+                && GetForegroundWindow().0 as isize
+                    == deskdrive::desktop::BROWSER_HUD.load(Ordering::Acquire)
+            {
                 let _ = SetForegroundWindow(HWND(target as _));
             }
         }
@@ -350,11 +427,44 @@ pub async fn desk_drive(
         }
         "edit" => OverlayEvent::BeginEdit,
         "cancel" => OverlayEvent::CancelEdit,
-        "command" if !value.trim().is_empty() => {
-            OverlayEvent::SubmitCommand(value)
-        }
+        "command" if !value.trim().is_empty() => OverlayEvent::SubmitCommand(value),
         "confirm" if hud => OverlayEvent::ConfirmClicked(value.parse().map_err(err)?),
         "reject" if hud => OverlayEvent::CancelClicked(value.parse().map_err(err)?),
+        "clearConversation" if hud => {
+            let controller = s
+                .controller
+                .get()
+                .and_then(std::sync::Weak::upgrade)
+                .ok_or("Session ended")?;
+            controller.clear_conversation().await.map_err(err)?;
+            deskdrive::debug::clear();
+            return Ok(Value::Null);
+        }
+        "showNumbers" if hud => {
+            if !s.focus.get().is_some_and(|overlay| overlay.show_numbers()) {
+                return Err("Unable to show screen numbers.".into());
+            }
+            return Ok(Value::Null);
+        }
+        "sources" if hud => {
+            let desktop = s.desktop.get().ok_or("Desktop unavailable")?;
+            return Ok(json!(desktop.capture_sources().map_err(err)?));
+        }
+        "source" if hud => {
+            let desktop = s.desktop.get().ok_or("Desktop unavailable")?;
+            desktop.select_source(&value).map_err(err)?;
+            // Discard pending coordinates and the old provider schema together.
+            if matches!(
+                s.snapshot()["state"].as_str(),
+                Some("running" | "reviewing")
+            ) {
+                s.send
+                    .unbounded_send(OverlayEvent::PauseClicked)
+                    .map_err(err)?;
+            }
+            s.change(|v| v["source"] = json!(value));
+            return Ok(Value::Null);
+        }
         "mic" => {
             s.mic.select((!value.is_empty()).then(|| value.clone()));
             s.change(|v| v["microphone"] = json!(value));

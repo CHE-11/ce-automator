@@ -122,6 +122,16 @@ impl Renderer {
         }
     }
 
+    #[cfg(target_os = "windows")]
+    pub(super) fn screen_number(&mut self, number: usize, size: u32) -> Option<Pixmap> {
+        let mut pixels = Pixmap::new(size, size)?;
+        let bounds = Rect { x: 0, y: 0, width: size, height: size };
+        fill(&mut pixels, &rounded(bounds, size as f32 * 0.18)?, Color::rgb(130, 80, 231));
+        self.text(&mut pixels, bounds, &number.to_string(), WHITE,
+            (size as f32 * 0.6, Weight::BOLD, Align::Center), false);
+        Some(pixels)
+    }
+
     /// Source-over compositing into the premultiplied tiny-skia byte buffer.
     fn text(
         &mut self,

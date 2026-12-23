@@ -35,7 +35,7 @@ impl Owner {
         let destination = match &update {
             Update::Ready(
                 Action::Click {
-                    target: Target::Point(point),
+                    target: Target::Point(point) | Target::LabeledPoint { point, .. },
                     ..
                 }
                 | Action::Drag {

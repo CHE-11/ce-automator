@@ -2,6 +2,7 @@
 mod anthropic;
 mod chat;
 mod deepseek;
+pub(crate) mod displays;
 pub(crate) mod echo;
 pub(super) mod gemini_live;
 pub(super) mod media;

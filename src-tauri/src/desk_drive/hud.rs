@@ -46,7 +46,14 @@ pub fn resize(w: &WebviewWindow, c: &Config, mode: &str) -> Result<(), String> {
     let a = monitor.work_area();
     let s = monitor.scale_factor() * c.scale as f64 / 100.;
     let width = (((if tucked { 84. } else { 480. }) * s) as u32).min(a.size.width);
-    let height = (((if tucked { 22. } else if expanded { 380. } else { 58. }) * s) as u32).min(a.size.height);
+    let height = (((if tucked {
+        22.
+    } else if expanded {
+        380.
+    } else {
+        58.
+    }) * s) as u32)
+        .min(a.size.height);
     let gap = ((c.offset as f64 * s) as u32).min(a.size.height - height);
     let y = if docked {
         0
@@ -90,10 +97,14 @@ impl Overlay for Bridge {
                     v["answer"] = Value::Null;
                     v["partial"] = Value::Null;
                     v["error"] = Value::Null;
+                    v["activity"] = json!("Thinking");
                 }
             });
         }
         self.present(scene)
+    }
+    fn activity(&self, label: &str) {
+        self.0.change(|v| v["activity"] = json!(label));
     }
     fn live_transcript(&self, text: &str) {
         self.0.change(|v| v["command"] = json!(text));
@@ -115,7 +126,18 @@ impl Overlay for Bridge {
                 PillState::Terminated => "terminated",
             };
             v["state"] = json!(state);
+            if matches!(state, "ready" | "listening" | "running") {
+                v["hasStarted"] = json!(true);
+            }
             if state != "running" {
+                if !matches!(state, "listening" | "ready")
+                    || !matches!(
+                        v["activity"].as_str(),
+                        Some("Completed" | "Waiting for clarification")
+                    )
+                {
+                    v["activity"] = Value::Null;
+                }
                 v["action"] = Value::Null;
             }
         });
@@ -125,7 +147,19 @@ impl Overlay for Bridge {
         self.0.change(|v| match cue.kind {
             HudCueKind::Partial(t) => v["partial"] = json!(t),
             HudCueKind::ActionFinished => v["action"] = Value::Null,
-            kind => v["action"] = json!(format!("{kind:?}")),
+            HudCueKind::Phase(p) => {
+                v["activity"] = json!(match p {
+                    HudPhase::Locating => "Locating target",
+                    HudPhase::Checking => "Verifying",
+                    HudPhase::Moving => "Moving",
+                    HudPhase::Clicking => "Clicking",
+                    HudPhase::Dragging => "Dragging",
+                    HudPhase::Scrolling => "Scrolling",
+                    HudPhase::Thinking => "Thinking",
+                    HudPhase::Typing => "Typing",
+                });
+            }
+            _ => {}
         });
     }
     fn events(&self) -> BoxStream<'static, Result<OverlayEvent, OverlayError>> {

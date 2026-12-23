@@ -11,6 +11,7 @@ use tokio::sync::Mutex;
 use super::{
     Brain, BrainEvent, BrainInput, Ctx, Input, ModelError, Output, ProfileConfig,
     chat::Call,
+    displays::Display,
     media, tools,
     transport::{Events, Records, Transport, invalid_response, output, provider_message},
 };
@@ -41,6 +42,24 @@ struct Transcript {
 }
 
 impl Transcript {
+    // A new screen supersedes the previous set. Keep message positions and
+    // tool exchanges intact, including turns containing only screenshots.
+    fn without_images(&self) -> Vec<Value> {
+        let mut items = self.items.clone();
+        for item in &mut items {
+            if item["role"] == "user"
+                && let Some(parts) = item["content"].as_array_mut()
+                && parts.iter().any(|p| p["type"] == "input_image")
+            {
+                parts.retain(|p| p["type"] != "input_image");
+                if parts.is_empty() {
+                    parts.push(json!({"type":"input_text","text":"[prior screenshot omitted]"}));
+                }
+            }
+        }
+        items
+    }
+
     fn enter(&mut self, generation: u64) -> Result<(), ModelError> {
         if generation < self.generation {
             return Err(ModelError::Cancelled);
@@ -74,6 +93,7 @@ impl Transcript {
         &mut self,
         ctx: &Ctx,
         scene: tools::Scene,
+        prior: Option<Vec<Value>>,
         mut turn: Vec<Value>,
         reply: Reply,
         events: &Events<BrainEvent>,
@@ -87,7 +107,7 @@ impl Transcript {
             if call.id.is_empty() || ids.contains(&call.id) {
                 return Err(invalid_response());
             }
-            updates.push(tools::update(&call.name, call.args()?)?);
+            updates.push(scene.update(&call.name, call.args()?)?);
             serialized_calls.insert(
                 index,
                 json!({"type":"function_call","call_id":call.id,
@@ -127,6 +147,9 @@ impl Transcript {
         if let Some(msg) = fallback.take() {
             turn.push(msg);
         }
+        if let Some(prior) = prior {
+            self.items = prior;
+        }
         self.items.extend(turn);
         self.scene = scene;
         self.pending = ids;
@@ -138,7 +161,7 @@ impl Transcript {
             .pending
             .iter()
             .zip(updates)
-            .map(|(id, update)| scene.event(ctx, &mut self.seq, id.clone(), update))
+            .map(|(id, update)| self.scene.event(ctx, &mut self.seq, id.clone(), update))
             .collect();
         tools::publish(events, batch).await?;
         Ok(())
@@ -347,10 +370,11 @@ impl Responses {
     async fn complete(
         &self,
         history: &[Value],
+        view: super::displays::View,
         turn: &[Value],
         events: &Events<BrainEvent>,
     ) -> Result<Reply, ModelError> {
-        let mut tools = tools::declarations(self.motor);
+        let mut tools = tools::for_view(self.motor, view, false);
         for tool in &mut tools {
             tool["type"] = json!("function");
             // Preserve optional arguments such as click.button and inspect.target.
@@ -444,6 +468,27 @@ impl Responses {
 }
 
 impl Brain for Responses {
+    fn open_session(
+        &self,
+        ctx: Ctx,
+        input: Input<BrainInput>,
+        _: Option<crate::models::LiveCheckpoint>,
+        context: crate::models::ConversationContext,
+    ) -> Output<BrainEvent> {
+        let items = context.messages();
+        let transcript = Transcript {
+            completed: items.len(),
+            items,
+            ..Default::default()
+        };
+        let sessions = HashMap::from([(ctx.session_id.clone(), Arc::new(Mutex::new(transcript)))]);
+        let client = Self {
+            sessions: Arc::new(Mutex::new(sessions)),
+            ..self.clone()
+        };
+        client.open(ctx, input)
+    }
+
     fn open(&self, ctx: Ctx, input: Input<BrainInput>) -> Output<BrainEvent> {
         let client = self.clone();
         output(ctx.clone(), move |events| async move {
@@ -501,20 +546,39 @@ impl Brain for Responses {
                 {
                     screen = Some((observation, scene_revision));
                 }
-                let mut scene = history.scene;
+                let mut scene = history.scene.clone();
+                let has_screen = screen.is_some();
                 if let Some((observation, revision)) = screen.take() {
                     scene.observation_id = Some(observation.observation_id);
                     scene.revision = revision;
-                    let data = encoder.encode(observation.frame, 512).await?;
+                    scene.view = super::displays::View::of(&observation);
+                    scene.captured_at = Some(observation.captured_at);
+                    scene.displays = Display::split(&observation);
+                    let images = encoder
+                        .images(observation.frame, &scene.displays, 512)
+                        .await?;
                     crate::debug::region(observation.observation_id, observation.bounds);
-                    content.push(json!({"type":"input_image",
-                        "image_url":format!("data:image/jpeg;base64,{data}")}));
+                    for data in images {
+                        content.push(json!({"type":"input_image",
+                            "image_url":format!("data:image/jpeg;base64,{data}")}));
+                    }
                 }
                 if !content.is_empty() {
                     turn.push(json!({"type":"message","role":"user","content":content}));
                 }
-                let reply = client.complete(&history.items, &turn, &events).await?;
-                history.commit(&ctx, scene, turn, reply, &events).await?;
+                let prior = (has_screen && crate::performance::current().is_some())
+                    .then(|| history.without_images());
+                let reply = client
+                    .complete(
+                        prior.as_deref().unwrap_or(&history.items),
+                        scene.view,
+                        &turn,
+                        &events,
+                    )
+                    .await?;
+                history
+                    .commit(&ctx, scene, prior, turn, reply, &events)
+                    .await?;
             }
             Ok(())
         })

@@ -767,6 +767,9 @@ export type DeskDriveConfig = {
   speechEndpoint: string;
   scale: number;
   offset: number;
+  focusBorder: boolean;
+  focusBorderWidth: number;
+  focusBorderColor: string;
   bottom: boolean;
 };
 export type DeskDriveMicResult = { text: string; peak: number; error: string | null };
@@ -778,17 +781,23 @@ export interface DeskDriveDebugFeed {
     id: number;
     turn: number;
     request: number;
+    observation: number;
+    bounds: {x:number; y:number; width:number; height:number} | null;
     at: number;
     kind: string;
     text: string;
     model: string;
     elapsed: number | null;
     hasImage: boolean;
+    audioMs: number | null;
   }[];
 }
 
-export type DeskDriveAction = "start" | "stop" | "status" | "devices" | "inputLevels" | "test" | "pause" | "resume" | "edit" | "command" | "cancel" | "confirm" | "reject" | "mic" | "mute" | "expand" | "settings" | "playback" | "meter" | "stopMeter";
+export type DeskDriveAction = "clearConversation" | "start" | "stop" | "status" | "showNumbers" | "sources" | "source" | "devices" | "inputLevels" | "test" | "pause" | "resume" | "edit" | "command" | "cancel" | "confirm" | "reject" | "mic" | "mute" | "expand" | "settings" | "playback" | "meter" | "stopMeter";
 export type DeskDriveSession = {
+  activity?: string | null;
+  hasStarted?: boolean;
+  source?: string;
   history?: {command: string | null; answer: string | null}[];
   id: number;
   state: "idle" | "starting" | "ready" | "listening" | "running" | "paused" | "editing" | "reviewing" | "terminated" | "offline";

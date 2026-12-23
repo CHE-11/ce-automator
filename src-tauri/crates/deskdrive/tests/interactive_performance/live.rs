@@ -31,6 +31,9 @@ async fn separate_gemini_speech_interrupts_before_handshake_and_keeps_audio() {
             .unwrap();
         let setup = receive(&mut ws).await;
         assert!(setup["setup"]["tools"].is_null());
+        let vad = &setup["setup"]["realtimeInputConfig"]["automaticActivityDetection"];
+        assert_eq!(vad["silenceDurationMs"], 800);
+        assert_eq!(vad["prefixPaddingMs"], 300);
         send(&mut ws, json!({"setupComplete":{}})).await;
         for _ in 0..6 {
             let packet = receive(&mut ws).await;
@@ -77,6 +80,115 @@ async fn handshake(listener: &TcpListener, expected: Value) -> Socket {
     );
     send(&mut ws, json!({"setupComplete":{}})).await;
     ws
+}
+
+#[tokio::test]
+async fn gateway_sends_history_once_and_preserves_voice_transcript() {
+    use deskdrive::models::{ConversationContext, HistoryTurn, aggregate};
+    let _guard = SESSION.lock().await;
+    let (url, server) = fixture::http(vec![
+        json!({"type":"input_transcript","text":"What did I say?","finished":true}),
+        json!({"type":"finished"}),
+    ])
+    .await;
+    let profile = fixture::profile("aggregate", Some(url));
+    let model = aggregate::build(&profile, Some("fixture")).unwrap().brain;
+    let context = ConversationContext::new(
+        None,
+        vec![HistoryTurn {
+            user: "remember the paragraph".into(),
+            assistant: "Done".into(),
+            status: "verified".into(),
+        }],
+    );
+    let input =
+        futures::stream::iter([BrainInput::Audio(vec![123]), BrainInput::Audio(vec![456])]).boxed();
+    let mut events = model.open_session(fixture::ctx(), input, None, context);
+    assert_eq!(
+        events.next().await.unwrap().unwrap(),
+        BrainEvent::LiveTranscript {
+            text: "What did I say?".into(),
+            finished: true
+        }
+    );
+    assert_eq!(events.next().await.unwrap().unwrap(), BrainEvent::Finished);
+    let bodies = server.await.unwrap();
+    assert!(
+        bodies[0].body["conversation_context"]
+            .as_str()
+            .unwrap()
+            .contains("remember the paragraph")
+    );
+    assert_eq!(bodies[0].body["input"]["type"], "audio");
+    assert!(bodies[1].body.get("conversation_context").is_none());
+}
+
+#[tokio::test]
+async fn rejected_resume_uses_one_copy_of_history_before_sending_new_input() {
+    use deskdrive::models::{ConversationContext, HistoryTurn};
+    let _guard = SESSION.lock().await;
+    performance::Preferences::default().apply();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}", listener.local_addr().unwrap());
+    let model = brain::build(&fixture::profile("gemini-live", Some(url)), Some("fixture")).unwrap();
+    let checkpoint = LiveCheckpoint::default();
+    let server = async {
+        let mut ws = handshake(&listener, json!({})).await;
+        send(
+            &mut ws,
+            json!({"sessionResumptionUpdate":{"resumable":true,"newHandle":"fixture-id"}}),
+        )
+        .await;
+        send(&mut ws, json!({"serverContent":{"turnComplete":true}})).await;
+        let mut rejected = accept_async(listener.accept().await.unwrap().0)
+            .await
+            .unwrap();
+        let setup = receive(&mut rejected).await;
+        assert_eq!(setup["setup"]["sessionResumption"]["handle"], "fixture-id");
+        assert!(!setup.to_string().contains("previous paragraph"));
+        send(&mut rejected, json!({"error":{"code":400}})).await;
+        let mut fresh = accept_async(listener.accept().await.unwrap().0)
+            .await
+            .unwrap();
+        let setup = receive(&mut fresh).await;
+        assert_eq!(setup["setup"]["sessionResumption"], json!({}));
+        assert_eq!(setup.to_string().matches("previous paragraph").count(), 1);
+        send(&mut fresh, json!({"setupComplete":{}})).await;
+        assert_eq!(
+            receive(&mut fresh).await["realtimeInput"]["text"],
+            "What did I ask?"
+        );
+        send(&mut fresh,json!({"serverContent":{"outputTranscription":{"text":"The paragraph."},"turnComplete":true}})).await;
+    };
+    let client = async {
+        let mut first = model.open_live(
+            fixture::ctx(),
+            futures::stream::pending().boxed(),
+            checkpoint.clone(),
+        );
+        assert_eq!(first.next().await.unwrap().unwrap(), BrainEvent::Finished);
+        drop(first);
+        let context = ConversationContext::new(
+            Some(&fixture::observation(1)),
+            vec![HistoryTurn {
+                user: "previous paragraph".into(),
+                assistant: "OK".into(),
+                status: "verified".into(),
+            }],
+        );
+        let input = futures::stream::iter([BrainInput::Text("What did I ask?".into())]).boxed();
+        let mut next = model.open_session(fixture::ctx(), input, Some(checkpoint), context);
+        assert_eq!(
+            next.next().await.unwrap().unwrap(),
+            BrainEvent::TextDelta("The paragraph.".into())
+        );
+        assert_eq!(next.next().await.unwrap().unwrap(), BrainEvent::Finished);
+    };
+    tokio::time::timeout(Duration::from_secs(6), async {
+        tokio::join!(server, client)
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
@@ -137,7 +249,10 @@ async fn checkpoint_reconnect_requires_a_new_utterance_and_view() {
             if fresh {
                 assert_eq!(
                     second.next().await.unwrap().unwrap(),
-                    BrainEvent::LiveTranscript { text: "inspect".into(), finished: false }
+                    BrainEvent::LiveTranscript {
+                        text: "inspect".into(),
+                        finished: false
+                    }
                 );
             }
             let event = second.next().await.unwrap();

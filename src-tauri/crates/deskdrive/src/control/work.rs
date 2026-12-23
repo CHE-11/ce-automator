@@ -10,6 +10,41 @@ use crate::{
 
 use super::*;
 
+fn matching_center(
+    screen: Rect,
+    point: NormPoint,
+    location: Option<(NormPoint, Rect)>,
+) -> Option<NormPoint> {
+    let (center, bounds) = location?;
+    let (x, y) = point.to_pixel(screen).ok()?;
+    bounds.contains(x, y).then_some(center)
+}
+
+#[test]
+fn dual_click_requires_agreement_on_the_observed_screen() {
+    let screen = Rect {
+        x: -100,
+        y: 0,
+        width: 101,
+        height: 101,
+    };
+    let bounds = Rect {
+        x: -30,
+        y: 10,
+        width: 20,
+        height: 10,
+    };
+    let center = NormPoint { x: 0.8, y: 0.15 };
+    let point = NormPoint { x: 0.784, y: 0.15 };
+    let hit = Some((center, bounds));
+    assert_eq!(matching_center(screen, point, hit), Some(center));
+    assert_eq!(matching_center(screen, point, None), None);
+    assert_eq!(
+        matching_center(screen, NormPoint { x: 0.9, ..point }, hit),
+        None
+    );
+}
+
 pub(super) struct Work {
     pub ctx: Ctx,
     pub desktop: Arc<dyn DesktopBackend>,
@@ -114,6 +149,26 @@ impl Work {
             .map_err(|err| ResultMsg::Failed(format!("Action executed. Capture failed: {err}")))
     }
 
+    /// Allow one bounded settling interval only if the UI has not changed yet.
+    pub(super) async fn after_settled(&mut self, ms: u64) -> Result<Observation, ResultMsg> {
+        let prior = self.last.clone();
+        let frame = self.after().await?;
+        if ms > 0
+            && prior
+                .as_ref()
+                .is_some_and(|o| o.active_window == frame.active_window && o.frame == frame.frame)
+        {
+            let start = Instant::now();
+            tokio::select! {
+                _ = self.ctx.cancellation_token.cancelled() => return Err(ResultMsg::Failed("Cancelled".into())),
+                _ = tokio::time::sleep(Duration::from_millis(ms)) => {}
+            }
+            crate::debug::time("UI settling", start.elapsed());
+            return self.after().await;
+        }
+        Ok(frame)
+    }
+
     pub(super) async fn apply_now(
         &self,
         id: u64,
@@ -154,9 +209,42 @@ impl Work {
             }
             *before = fresh;
         }
+        let mut goal = goal;
+        if let MotorGoal::Click { query, .. } = &mut goal
+            && let Target::LabeledPoint {
+                query: label,
+                point,
+            } = query
+        {
+            #[cfg(windows)]
+            let native = if crate::performance::current().is_some_and(|p| p.automation) {
+                let lookup = crate::desktop::win32::automation::lookup(
+                    before,
+                    label,
+                    self.ctx.generation_id,
+                    true,
+                );
+                Some(
+                    self.wait(async { Ok::<_, ControlError>(lookup.await) })
+                        .await?,
+                )
+            } else {
+                None
+            };
+            #[cfg(not(windows))]
+            let native = None;
+            let resolved = match native {
+                Some(location) => matching_center(before.bounds, *point, location),
+                None if self.motor.is_direct() => Some(*point),
+                None => None,
+            };
+            let Some(point) = resolved else {
+                return Ok(Err("Cannot verify both click targets. Inspect the screen and send only query or point.".into()));
+            };
+            *query = Target::Point(point);
+        }
         #[cfg(windows)]
-        let goal = {
-            let mut goal = goal;
+        {
             if let MotorGoal::Click { query, .. }
             | MotorGoal::Move { query }
             | MotorGoal::Locate { query }
@@ -176,9 +264,18 @@ impl Work {
                     crate::performance::count("Native lookup missed");
                 }
             }
-            goal
-        };
+        }
         match self.drive(before, goal).await {
+            Err(ControlError::Model(ModelError::Protocol(reason)))
+                if !self.partial_motion
+                    && reason == "Target not found"
+                    && crate::performance::current().is_some() =>
+            {
+                self.overlay.activity("Refreshing screen");
+                self.last = None;
+                self.capture(self.capture_request.clone()).await?;
+                Ok(Err("Target not found. Check the refreshed view or ask the user to identify the control.".into()))
+            }
             Err(ControlError::Model(ModelError::Transport(_) | ModelError::Unavailable(_)))
                 if !self.partial_motion && crate::performance::current().is_some() =>
             {
@@ -248,6 +345,43 @@ impl Work {
             gate::classify(&update, 0, Duration::ZERO),
             Gate::Review { .. }
         );
+        #[cfg(windows)]
+        let entry = match &update {
+            Update::Ready(Action::Text(text)) => Some(text.as_str()),
+            Update::SemanticAction { intent, target, .. }
+                if intent.eq_ignore_ascii_case("clipboard_paste") =>
+            {
+                Some(target.as_str())
+            }
+            _ => None,
+        };
+        #[cfg(windows)]
+        let literal = if crate::performance::current().is_some_and(|p| p.automation)
+            && self.desktop.capture_backend() == Some("Win32")
+            && let Some(text) = entry
+        {
+            self.overlay.activity("Waiting for focus");
+            let check =
+                crate::desktop::win32::automation::editor_focused(&before, self.ctx.generation_id);
+            if !self
+                .wait(async { Ok::<_, ControlError>(check.await) })
+                .await?
+            {
+                self.overlay.activity("Waiting for clarification");
+                return Ok(ResultMsg::Failed("Could not confirm an editable destination. No text sent. Ask the user to focus the editor.".into()));
+            }
+            let check = crate::desktop::win32::automation::contains_text(
+                &before,
+                self.ctx.generation_id,
+                text,
+            );
+            let present = self
+                .wait(async { Ok::<_, ControlError>(check.await) })
+                .await?;
+            Some((text.to_owned(), present))
+        } else {
+            None
+        };
         let mut predicate = None;
         let mut grounded = false;
         let mut effect = String::new();
@@ -337,12 +471,53 @@ impl Work {
             }
             _ => return Ok(ResultMsg::Failed("Unsupported action".into())),
         };
+        #[cfg(windows)]
+        if let Some((text, already_present)) = literal {
+            self.overlay.activity("Verifying");
+            let after = match self.after_settled(100).await {
+                Ok(frame) => frame,
+                Err(reason) => return Ok(reason),
+            };
+            let same_window = before.active_window.as_ref().map(|w| &w.id)
+                == after.active_window.as_ref().map(|w| &w.id);
+            let check = crate::desktop::win32::automation::contains_text(
+                &after,
+                self.ctx.generation_id,
+                &text,
+            );
+            let verified = same_window
+                && already_present == Some(false)
+                && self
+                    .wait(async { Ok::<_, ControlError>(check.await) })
+                    .await?
+                    == Some(true);
+            let verdict = if verified {
+                Verdict::Confirmed {
+                    reason: "Requested text found in the focused editor after entry.".into(),
+                }
+            } else {
+                Verdict::Uncertain{reason:"Input dispatched. Inspect the document for partial or existing text. Do not repeat it.".into()}
+            };
+            return Ok(ResultMsg::Verified(Evidence {
+                observation_id: after.observation_id,
+                verdict,
+                elapsed: started_at.elapsed(),
+            }));
+        }
         if effect.is_empty() {
             let grounding =
                 grounded.then(|| receipt.started_at.saturating_duration_since(started_at));
             return Ok(executed(receipt, grounding));
         }
-        let after = match self.after().await {
+        let settle = if crate::performance::current().is_some()
+            && effect == "The requested target was clicked."
+        {
+            150
+        } else {
+            0
+        };
+        self.overlay.activity("Verifying");
+        let after = match self.after_settled(settle).await {
             Ok(frame) => frame,
             Err(failure) => return Ok(failure),
         };

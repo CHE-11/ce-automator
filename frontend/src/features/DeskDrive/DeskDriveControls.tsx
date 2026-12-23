@@ -46,7 +46,7 @@ export function DeskDriveSessionButton({ active, canStart, onCommand }: {
       onClick={() => onCommand(active ? "stop" : "start")}
     >
       <Icon id="desk-drive-toggle-icon" size={13} fill="currentColor" aria-hidden />
-      {active ? "Stop DeskDrive" : "Start DeskDrive"}
+      {active ? "Stop DeskDrive" : "Launch DeskDrive"}
     </button>
   );
 }

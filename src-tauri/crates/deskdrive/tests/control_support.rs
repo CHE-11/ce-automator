@@ -54,6 +54,7 @@ pub struct Harness {
     pub hud: Events<OverlayEvent>,
     pub tokens: Mutex<Vec<CancellationToken>>,
     pub actuator: tokio::sync::Mutex<()>,
+    pub contexts: Mutex<Vec<deskdrive::models::ConversationContext>>,
     pub brains: Mutex<Vec<(Ctx, UnboundedSender<BrainEvent>)>>,
     pub brain_inputs: Arc<Mutex<Vec<BrainInput>>>,
     pub goals: Mutex<Vec<MotorGoal>>,
@@ -163,6 +164,7 @@ impl DesktopBackend for Harness {
                 captured_at: Instant::now(),
                 bounds,
                 frame: Arc::new(frame),
+                source: Default::default(),
                 monitors: vec![],
                 active_window: Some(WindowInfo {
                     id: self.window.load(Ordering::Relaxed).to_string(),
@@ -211,7 +213,11 @@ impl DesktopBackend for Harness {
 
     fn events(&self) -> BoxStream<'static, Result<InputEvent, DesktopError>> {
         self.log("monitor");
-        stream::select(self.input.stream().map(Ok), self.input_errors.stream().map(Err)).boxed()
+        stream::select(
+            self.input.stream().map(Ok),
+            self.input_errors.stream().map(Err),
+        )
+        .boxed()
     }
 
     fn release_all_inputs(&self) -> BoxFuture<'_, Result<(), DesktopError>> {
@@ -321,6 +327,16 @@ impl Speech for Harness {
 }
 
 impl Brain for Harness {
+    fn open_session(
+        &self,
+        ctx: Ctx,
+        input: Input<BrainInput>,
+        _: Option<deskdrive::models::LiveCheckpoint>,
+        context: deskdrive::models::ConversationContext,
+    ) -> Output<BrainEvent> {
+        self.contexts.lock().unwrap().push(context);
+        Brain::open(self, ctx, input)
+    }
     fn open(&self, ctx: Ctx, input: Input<BrainInput>) -> Output<BrainEvent> {
         self.log("brain");
         let (tx, rx) = mpsc::unbounded();
@@ -380,6 +396,7 @@ impl Motor for Harness {
                     observation_id: id,
                     point: match query {
                         Target::Point(point) => point,
+                        Target::LabeledPoint { .. } => panic!("dual target reached motor"),
                         Target::Query(_) => NormPoint { x: 0.25, y: 0.75 },
                     },
                     bounds: None,

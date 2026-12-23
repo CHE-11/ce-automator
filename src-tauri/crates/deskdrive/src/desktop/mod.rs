@@ -124,8 +124,30 @@ pub struct CaptureRequest {
     pub max_size: Option<(u32, u32)>,
 }
 
+/// The capture selection, independent of pixel geometry (a window can be maximized).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CaptureSource {
+    #[default]
+    Desktop,
+    Monitor,
+    Window,
+    Region,
+}
+
+impl CaptureSource {
+    pub(super) fn configured() -> Self {
+        match crate::performance::current().map_or(0, |p| p.region) {
+            1 => Self::Monitor,
+            2 => Self::Window,
+            3 => Self::Region,
+            _ => Self::Desktop,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Observation {
+    pub source: CaptureSource,
     pub observation_id: u64,
     pub captured_at: Instant,
     pub bounds: Rect,

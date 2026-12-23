@@ -64,6 +64,10 @@ foreign-types = "0.5"
 [dev-dependencies]
 
 [[test]]
+name = "interactive_performance"
+path = "tests/interactive_performance.rs"
+
+[[test]]
 name = "control_suite"
 path = "tests/control_suite.rs"
 

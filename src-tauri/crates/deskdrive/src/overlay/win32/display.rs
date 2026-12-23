@@ -115,6 +115,10 @@ struct Outline {
 
 impl Outline {
     fn draw(&mut self, bounds: Rect) -> Option<()> {
+        self.draw_border(bounds, 3, [63, 221, 205])
+    }
+
+    fn draw_border(&mut self, bounds: Rect, thickness: u32, [r, g, b]: [u8; 3]) -> Option<()> {
         if self.last == Some(bounds) {
             return Some(());
         }
@@ -124,7 +128,7 @@ impl Outline {
             width,
             height,
         } = bounds;
-        let t = 3.min(width).min(height);
+        let t = thickness.min(width).min(height);
         let top = Rect {
             height: t,
             ..bounds
@@ -151,7 +155,7 @@ impl Outline {
                 self.edges.push(edge);
             }
             let mut pixels = Pixmap::new(strip.width, strip.height)?;
-            pixels.fill(tiny_skia::Color::from_rgba8(63, 221, 205, 255));
+            pixels.fill(tiny_skia::Color::from_rgba8(r, g, b, 255));
             let edge = &self.edges[i];
             edge.draw(&pixels, strip).ok()?;
             unsafe { ShowWindow(edge.0, SW_SHOWNOACTIVATE) };
@@ -161,41 +165,22 @@ impl Outline {
     }
 }
 
-type Entry = (DisplayChoice, String);
 
-unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> i32 {
-    // EnumWindows calls synchronously with the list borrowed by menu().
-    unsafe {
-        let mut pid = 0;
-        if IsWindowVisible(hwnd) != 0
-            && IsIconic(hwnd) == 0
-            && GetWindowThreadProcessId(hwnd, &mut pid) != 0
-            && pid != std::process::id()
-            && GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW == 0
-        {
-            let mut name = [0; 256];
-            let n = GetWindowTextW(hwnd, name.as_mut_ptr(), 256);
-            if n > 0 {
-                let title = String::from_utf16_lossy(&name[..n as usize]).replace('&', "&&");
-                (&mut *(data as *mut Vec<Entry>))
-                    .push((DisplayChoice::Window(hwnd as isize, pid), title));
-            }
-        }
-    }
-    1
-}
+
+mod focus;
+pub use focus::FocusOverlay;
 
 fn menu(desktop: Arc<Win32Desktop>, visible: Arc<AtomicBool>, (x, y): (i32, i32)) {
     let Ok(_pixels) = PhysicalPixels::enter() else {
         return;
     };
-    let mut windows = Vec::<Entry>::new();
+    let windows = crate::desktop::win32::visible_windows();
     let selected = desktop.choice();
     let checked = |yes| if yes { MF_CHECKED } else { 0 };
     // All native resources belong to this menu thread. DestroyMenu owns
     // the attached submenu, and the Layer guard releases the popup owner.
     unsafe {
-        EnumWindows(Some(collect), (&raw mut windows) as LPARAM);
+
         let Ok(owner) = Layer::new(0) else { return };
         let popup = CreatePopupMenu();
         if popup.is_null() {
@@ -207,7 +192,7 @@ fn menu(desktop: Arc<Win32Desktop>, visible: Arc<AtomicBool>, (x, y): (i32, i32)
             return;
         }
         for (i, (id, title)) in windows.iter().enumerate() {
-            let text: Vec<u16> = title.encode_utf16().chain([0]).collect();
+            let text: Vec<u16> = title.replace('&', "&&").encode_utf16().chain([0]).collect();
             AppendMenuW(sub, checked(*id == selected), 100 + i, text.as_ptr());
         }
         if windows.is_empty() {

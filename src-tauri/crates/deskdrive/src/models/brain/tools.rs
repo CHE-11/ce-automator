@@ -5,7 +5,10 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{BrainEvent, Ctx, ModelError};
+use super::{
+    BrainEvent, Ctx, ModelError,
+    displays::{Display, View},
+};
 use crate::{
     control::{Action, Envelope, Update},
     desktop::{MouseButton, NormPoint, Rect},
@@ -59,13 +62,27 @@ pub(super) async fn publish(
     Ok(())
 }
 
-pub(super) fn declarations(motor: super::MotorMode) -> Vec<Value> {
+fn declarations(motor: super::MotorMode) -> Vec<Value> {
+    for_view(motor, View::Missing, false)
+}
+
+pub(super) fn for_view(motor: super::MotorMode, view: View, live: bool) -> Vec<Value> {
     let coordinate = json!({"type":"number", "minimum":0, "maximum":1});
-    let point = json!({
+    let mut point = json!({
         "type":"object",
         "description":"Center of the target in the latest screenshot. Divide horizontal position by image width and vertical position by image height independently, including on ultrawide or cropped images. Top left (0,0), bottom right (1,1). Never use pixels or [0,1000].",
         "properties":{"x":coordinate,"y":coordinate},"required":["x","y"]
     });
+    let multi = view.numbered()
+        || (view == View::Missing && crate::performance::current().is_some_and(|p| p.region == 0));
+    let monitor = json!({"type":"integer","minimum":1,
+        "description":if live {"Blue monitor badge number."} else {"Required for numbered screens only. The blue N/total badge identifies monitor N. Cyan marks its position in the desktop. Use coordinates local to that image. Wait for the relevant monitor before acting. Never target the badge."}});
+    if multi {
+        point["properties"]["monitor"] = monitor.clone();
+    }
+    if live {
+        point["description"] = json!("Normalized image coordinates in [0,1].");
+    }
     let string = json!({"type":"string"});
     let automation = cfg!(windows) && crate::performance::current().is_some_and(|p| p.automation);
     let guidance = match motor {
@@ -79,32 +96,42 @@ pub(super) fn declarations(motor: super::MotorMode) -> Vec<Value> {
             r#"Use {"point":{"x":0.75,"y":0.2}} with normalized screen coordinates for a clearly visible target. Text grounding is unavailable."#
         }
         super::MotorMode::Unspecified => {
-            r#"Choose exactly one. Prefer {"point":{"x":0.75,"y":0.2}} for visible controls. Use {"query":"button label"} only with a grounding model."#
+            r#"Prefer {"point":{"x":0.75,"y":0.2}} for visible controls. Use {"query":"button label"} only with a grounding model."#
         }
+    };
+    let guidance = if live {
+        "Use one field only."
+    } else {
+        guidance
     };
     let target = if motor == super::MotorMode::Direct && !automation {
         json!({
             "type":"object",
-            "description":format!("{guidance} If the requested control is absent, obscured or ambiguous, explain that without acting. Never guess its position."),
+            "description":if live { guidance.into() } else { format!("Send exactly one target field, never both query and point. {guidance} If the requested control is absent, obscured or ambiguous, explain that without acting. Never guess its position.") },
             "properties":{"point":point},
             "required":["point"]
         })
     } else {
         json!({
             "type":"object",
-            "description":format!("{guidance} If the requested control is absent, obscured or ambiguous, explain that without acting. Never guess its position."),
+            "description":if live { guidance.into() } else { format!("Send exactly one target field, never both query and point. {guidance} If the requested control is absent, obscured or ambiguous, explain that without acting. Never guess its position.") },
             "properties":{"query":string,"point":point}
         })
     };
     let signed = json!({"type":"integer","minimum":i32::MIN,"maximum":i32::MAX});
     let size = json!({"type":"integer","minimum":1,"maximum":u32::MAX});
-    let rect = json!({
+    let mut rect = json!({
         "type":"object",
         "properties":{
             "x":signed, "y":signed, "width":size, "height":size
         },
         "required":["x","y","width","height"]
     });
+    if multi {
+        rect["properties"]["monitor"] = monitor;
+        rect["description"] =
+            json!("For numbered screens use physical pixels relative to that monitor's top left.");
+    }
     let function = |name: &str, description: &str, properties: Value, required: &[&str]| {
         let mut description = description.to_owned();
         if name == "key"
@@ -153,7 +180,12 @@ pub(super) fn declarations(motor: super::MotorMode) -> Vec<Value> {
             json!({"chord":{"type":"array","items":string}}),
             &["chord"],
         ),
-        function("text", "Type text", json!({"text":string}), &["text"]),
+        function(
+            "text",
+            "Enter the exact text once in a confirmed editor. Check the insertion point and preserve existing content. Verify the updated view before reporting success.",
+            json!({"text":string}),
+            &["text"],
+        ),
         function(
             "inspect",
             "Inspect the screen or target",
@@ -223,14 +255,14 @@ pub(super) fn declarations(motor: super::MotorMode) -> Vec<Value> {
 
 #[test]
 fn model_tools_cannot_end_the_session() {
-    let tools = chat_declarations(super::MotorMode::Direct);
+    let tools = chat_declarations(super::MotorMode::Direct, View::Missing);
     assert!(tools.iter().any(|tool| tool["name"] == "click"));
     assert!(!tools.iter().any(|tool| tool["name"] == "stop"));
     assert!(update("stop", json!({})).is_err());
 }
 
-pub(super) fn chat_declarations(motor: super::MotorMode) -> Vec<Value> {
-    let mut tools = declarations(motor);
+pub(super) fn chat_declarations(motor: super::MotorMode, view: View) -> Vec<Value> {
+    let mut tools = for_view(motor, view, false);
     for tool in &mut tools {
         if FinishOnSuccess::for_tool(tool["name"].as_str().unwrap_or_default())
             != FinishOnSuccess::Never
@@ -247,6 +279,7 @@ pub(super) fn chat_declarations(motor: super::MotorMode) -> Vec<Value> {
 pub(super) fn chat_update(
     name: &str,
     args: Value,
+    scene: &Scene,
 ) -> Result<(Update, FinishOnSuccess), ModelError> {
     let finish = match args.get("finish_on_success") {
         None | Some(Value::Null | Value::Bool(false)) => FinishOnSuccess::Never,
@@ -257,7 +290,7 @@ pub(super) fn chat_update(
             return Err(err);
         }
     };
-    Ok((update(name, args)?, finish))
+    Ok((scene.update(name, args)?, finish))
 }
 
 // Only declared field names and numbers in numeric fields are safe to show.
@@ -301,10 +334,13 @@ pub(super) fn warn_rejected(name: &str, args: &Value, error: &ModelError) {
     );
 }
 
-pub(super) fn update(name: &str, args: Value) -> Result<Update, ModelError> {
-    parse(name, &args)
-        .and_then(validated)
-        .inspect_err(|error| warn_rejected(name, &args, error))
+#[cfg(test)]
+fn update(name: &str, args: Value) -> Result<Update, ModelError> {
+    Scene {
+        view: View::Unnumbered,
+        ..Default::default()
+    }
+    .update(name, args)
 }
 
 fn invalid(message: impl Into<String>) -> ModelError {
@@ -326,20 +362,28 @@ fn integer<T: TryFrom<i128>>(value: &Value, expected: &str) -> Result<T, ModelEr
         .ok_or_else(|| invalid(expected))
 }
 
-fn point(value: &Value, field: &str) -> Result<NormPoint, ModelError> {
+fn point(value: &Value, field: &str, scene: &Scene) -> Result<NormPoint, ModelError> {
     let axis = |key: &str| {
         value[key]
             .as_f64()
             .ok_or_else(|| invalid(format!("{field}.{key} must be a number in [0,1]")))
     };
-    Ok(NormPoint {
+    let local = NormPoint {
         x: axis("x")?,
         y: axis("y")?,
-    })
+    };
+    let Some(display) = scene.display(value, field)? else {
+        return Ok(local);
+    };
+    check_point(field, local)?;
+    local
+        .to_pixel(display.bounds)
+        .and_then(|(x, y)| NormPoint::from_pixel(display.desktop, x, y))
+        .map_err(|_| invalid("Invalid monitor coordinates"))
 }
 
-fn rect(value: &Value, field: &str) -> Result<Rect, ModelError> {
-    Ok(Rect {
+fn rect(value: &Value, field: &str, scene: &Scene) -> Result<Rect, ModelError> {
+    let mut bounds = Rect {
         x: integer(
             &value["x"],
             &format!("{field}.x must be a signed 32-bit pixel coordinate"),
@@ -356,10 +400,31 @@ fn rect(value: &Value, field: &str) -> Result<Rect, ModelError> {
             &value["height"],
             &format!("{field}.height must be a positive 32-bit integer in pixels"),
         )?,
-    })
+    };
+    if let Some(display) = scene.display(value, field)? {
+        let b = display.bounds;
+        if bounds.x < 0
+            || bounds.y < 0
+            || bounds.width > b.width
+            || bounds.height > b.height
+            || bounds.x as u32 > b.width - bounds.width
+            || bounds.y as u32 > b.height - bounds.height
+        {
+            return Err(invalid("Box lies outside the selected monitor"));
+        }
+        bounds.x = bounds
+            .x
+            .checked_add(b.x)
+            .ok_or_else(|| invalid("Invalid box x"))?;
+        bounds.y = bounds
+            .y
+            .checked_add(b.y)
+            .ok_or_else(|| invalid("Invalid box y"))?;
+    }
+    Ok(bounds)
 }
 
-fn overlay_shape(value: &Value, index: usize) -> Result<OverlayShape, ModelError> {
+fn overlay_shape(value: &Value, index: usize, scene: &Scene) -> Result<OverlayShape, ModelError> {
     let prefix = format!("shapes[{index}]");
     let Some(entries) = value.as_object().filter(|entries| entries.len() == 1) else {
         return Err(invalid(format!(
@@ -380,7 +445,7 @@ fn overlay_shape(value: &Value, index: usize) -> Result<OverlayShape, ModelError
     }
     match kind {
         "circle" => Ok(OverlayShape::Circle {
-            center: point(&body["center"], &format!("{prefix}.circle.center"))?,
+            center: point(&body["center"], &format!("{prefix}.circle.center"), scene)?,
             radius_px: body["radius_px"].as_f64().ok_or_else(|| {
                 invalid(format!(
                     "{prefix}.circle.radius_px must be a positive number in pixels"
@@ -388,14 +453,14 @@ fn overlay_shape(value: &Value, index: usize) -> Result<OverlayShape, ModelError
             })?,
         }),
         "box" => Ok(OverlayShape::Box {
-            bounds: rect(&body["bounds"], &format!("{prefix}.box.bounds"))?,
+            bounds: rect(&body["bounds"], &format!("{prefix}.box.bounds"), scene)?,
         }),
         "arrow" => Ok(OverlayShape::Arrow {
-            from: point(&body["from"], &format!("{prefix}.arrow.from"))?,
-            to: point(&body["to"], &format!("{prefix}.arrow.to"))?,
+            from: point(&body["from"], &format!("{prefix}.arrow.from"), scene)?,
+            to: point(&body["to"], &format!("{prefix}.arrow.to"), scene)?,
         }),
         "label" => Ok(OverlayShape::Label {
-            at: point(&body["at"], &format!("{prefix}.label.at"))?,
+            at: point(&body["at"], &format!("{prefix}.label.at"), scene)?,
             text: body["text"]
                 .as_str()
                 .map(String::from)
@@ -407,7 +472,7 @@ fn overlay_shape(value: &Value, index: usize) -> Result<OverlayShape, ModelError
     }
 }
 
-fn target(value: &Value, field: &str) -> Result<Target, ModelError> {
+fn target(value: &Value, field: &str, scene: &Scene) -> Result<Target, ModelError> {
     if let Some(query) = value.as_str() {
         let trimmed = query.trim();
         let stripped = trimmed
@@ -422,7 +487,7 @@ fn target(value: &Value, field: &str) -> Result<Target, ModelError> {
             return Ok(Target::Query(query.into()));
         }
         if let Some(p) = fields.get("point") {
-            return point(p, &format!("{field}.point")).map(Target::Point);
+            return point(p, &format!("{field}.point"), scene).map(Target::Point);
         }
     }
     Err(invalid(format!(
@@ -430,7 +495,22 @@ fn target(value: &Value, field: &str) -> Result<Target, ModelError> {
     )))
 }
 
-fn parse(name: &str, args: &Value) -> Result<Update, ModelError> {
+fn click_target(value: &Value, scene: &Scene) -> Result<Target, ModelError> {
+    if let Some(fields) = value.as_object().filter(|fields| fields.len() == 2)
+        && let (Some(query), Some(p)) = (fields.get("query"), fields.get("point"))
+    {
+        let query = query
+            .as_str()
+            .ok_or_else(|| invalid("target.query must be a string"))?;
+        return Ok(Target::LabeledPoint {
+            query: query.trim().into(),
+            point: point(p, "target.point", scene)?,
+        });
+    }
+    target(value, "target", scene)
+}
+
+fn parse(name: &str, args: &Value, scene: &Scene) -> Result<Update, ModelError> {
     if !args.is_object() {
         return Err(invalid("Tool arguments must be a JSON object"));
     }
@@ -453,7 +533,7 @@ fn parse(name: &str, args: &Value) -> Result<Update, ModelError> {
             let changes = shapes
                 .iter()
                 .enumerate()
-                .map(|(i, shape)| overlay_shape(shape, i))
+                .map(|(i, shape)| overlay_shape(shape, i, scene))
                 .collect::<Result<Vec<_>, _>>()?;
             return Ok(Update::SceneDelta {
                 base_revision: 0,
@@ -474,10 +554,10 @@ fn parse(name: &str, args: &Value) -> Result<Update, ModelError> {
         )?)),
         "clear" => Action::Clear,
         "move" => Action::Move {
-            target: target(&args["target"], "target")?,
+            target: target(&args["target"], "target", scene)?,
         },
         "click" => Action::Click {
-            target: target(&args["target"], "target")?,
+            target: click_target(&args["target"], scene)?,
             button: match args.get("button") {
                 None | Some(Value::Null) => MouseButton::Left,
                 Some(value) => match value.as_str() {
@@ -493,11 +573,11 @@ fn parse(name: &str, args: &Value) -> Result<Update, ModelError> {
             },
         },
         "drag" => Action::Drag {
-            from: target(&args["from"], "from")?,
-            to: target(&args["to"], "to")?,
+            from: target(&args["from"], "from", scene)?,
+            to: target(&args["to"], "to", scene)?,
         },
         "scroll" => Action::Scroll {
-            target: target(&args["target"], "target")?,
+            target: target(&args["target"], "target", scene)?,
             delta: integer(&args["delta"], "delta must be a signed 32-bit integer")?,
         },
         "key" => Action::Key {
@@ -509,24 +589,24 @@ fn parse(name: &str, args: &Value) -> Result<Update, ModelError> {
             target: args
                 .get("target")
                 .filter(|v| !v.is_null())
-                .map(|v| target(v, "target"))
+                .map(|v| target(v, "target", scene))
                 .transpose()?,
         },
         "circle" => Action::Circle {
-            center: point(&args["center"], "center")?,
+            center: point(&args["center"], "center", scene)?,
             radius_px: args["radius_px"]
                 .as_f64()
                 .ok_or_else(|| invalid("radius_px must be a positive number in pixels"))?,
         },
         "box" => Action::Box {
-            bounds: rect(&args["bounds"], "bounds")?,
+            bounds: rect(&args["bounds"], "bounds", scene)?,
         },
         "arrow" => Action::Arrow {
-            from: point(&args["from"], "from")?,
-            to: point(&args["to"], "to")?,
+            from: point(&args["from"], "from", scene)?,
+            to: point(&args["to"], "to", scene)?,
         },
         "label" => Action::Label {
-            at: point(&args["at"], "at")?,
+            at: point(&args["at"], "at", scene)?,
             text: string("text")?,
         },
         _ => {
@@ -555,9 +635,10 @@ fn check_point(field: &str, p: NormPoint) -> Result<(), ModelError> {
 fn check_target(field: &str, target: &Target) -> Result<(), ModelError> {
     match target {
         Target::Point(p) => check_point(&format!("{field}.point"), *p),
-        Target::Query(query) if query.trim().is_empty() => {
+        Target::Query(query) | Target::LabeledPoint { query, .. } if query.trim().is_empty() => {
             Err(invalid(format!("{field}.query must be a nonblank string")))
         }
+        Target::LabeledPoint { point, .. } => check_point(&format!("{field}.point"), *point),
         Target::Query(_) => Ok(()),
     }
 }
@@ -679,15 +760,73 @@ pub fn validated(update: Update) -> Result<Update, ModelError> {
     Ok(update)
 }
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone)]
 pub(super) struct Scene {
+    pub view: View,
+    pub captured_at: Option<tokio::time::Instant>,
     pub observation_id: Option<u64>,
     pub revision: u64,
+    /// Only the monitor images already delivered for this observation.
+    pub displays: Vec<Display>,
 }
 
 impl Scene {
+    pub fn available(&self) -> Vec<usize> {
+        match self.view {
+            View::Single => vec![1],
+            View::Monitor(n) => vec![n],
+            View::Numbered(_) => self.displays.iter().map(|d| d.number).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn update(&self, name: &str, args: Value) -> Result<Update, ModelError> {
+        parse(name, &args, self)
+            .and_then(validated)
+            .inspect_err(|error| warn_rejected(name, &args, error))
+    }
+
+    fn display(&self, value: &Value, field: &str) -> Result<Option<Display>, ModelError> {
+        if self.view == View::Missing {
+            return Err(invalid("No current screenshot. Inspect before targeting."));
+        }
+        if !self.view.numbered() && value.get("monitor").is_none() {
+            return Ok(None);
+        }
+        let number: usize = integer(
+            &value["monitor"],
+            &format!("{field}.monitor must be the monitor number shown on the image"),
+        )?;
+        if matches!((self.view, number), (View::Single, 1)) || self.view == View::Monitor(number) {
+            crate::debug::event(
+                "Targeting",
+                &format!("Monitor {number} matches the unnumbered capture"),
+            );
+            return Ok(None);
+        }
+        if crate::debug::enabled() {
+            crate::debug::event(
+                "Targeting",
+                &format!(
+                    "Requested monitor {number} · {:?} · available {:?}",
+                    self.view,
+                    self.displays.iter().map(|d| d.number).collect::<Vec<_>>()
+                ),
+            );
+        }
+        self.displays
+            .iter()
+            .copied()
+            .find(|d| d.number == number)
+            .map(Some)
+            .ok_or_else(|| {
+                let available = self.available();
+                invalid(format!("Monitor unavailable in the current view. Requested {number}, delivered {available:?}. {}", self.view.guidance()))
+            })
+    }
+
     pub fn event(
-        self,
+        &self,
         ctx: &Ctx,
         seq: &mut u64,
         command_id: String,
@@ -714,6 +853,56 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unnumbered_captures_never_reinterpret_foreign_monitor_coordinates() {
+        let click = |view, monitor: Option<usize>| {
+            let mut point = json!({"x":0.35,"y":0.35});
+            if let Some(n) = monitor {
+                point["monitor"] = n.into();
+            }
+            Scene {
+                view,
+                observation_id: Some(42),
+                ..Default::default()
+            }
+            .update("click", json!({"target":{"point":point}}))
+            .is_ok()
+        };
+        for view in [
+            View::Region,
+            View::Window,
+            View::Unnumbered,
+            View::Monitor(2),
+            View::Single,
+        ] {
+            assert!(click(view, None));
+            assert_eq!(click(view, Some(1)), view == View::Single);
+            assert_eq!(click(view, Some(2)), view == View::Monitor(2));
+        }
+        assert!(!click(View::Missing, None));
+        assert!(!click(View::Numbered(2), Some(1)));
+        assert!(!click(View::Numbered(2), None));
+    }
+
+    #[test]
+    fn dual_click_validates_both_fields() {
+        let click = |query: &str, x: f64| {
+            update(
+                "click",
+                json!({
+                    "target":{"query":query,"point":{"x":x,"y":0.15}}
+                }),
+            )
+        };
+        assert!(
+            matches!(click("All events", 0.784), Ok(Update::Ready(Action::Click {
+            target: Target::LabeledPoint { query, point }, ..
+        })) if query == "All events" && point == NormPoint { x: 0.784, y: 0.15 })
+        );
+        assert!(click(" ", 0.784).is_err());
+        assert!(click("All events", 1.01).is_err());
+    }
 
     #[test]
     fn scene_delta_allows_clear_and_checks_every_shape() {

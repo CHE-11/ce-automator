@@ -17,6 +17,7 @@ use SessionState::*;
 #[cfg(test)]
 mod connectivity_tests;
 mod dialogue;
+mod memory;
 use dialogue::{BrainStep, Destination, Dialogue, Microphone};
 mod feedback;
 use feedback::ActionFeedback;
@@ -99,6 +100,7 @@ async fn next_work(
 }
 
 enum Completion {
+    Refresh(Result<Observation, ControlError>),
     Prompt(Option<Reply<()>>, Result<BrainInput, ControlError>),
     Proposed(Destination, Result<(), ControlError>),
     Rechecked(Destination, Result<Gate, ControlError>),
@@ -112,6 +114,7 @@ enum Completion {
 }
 
 pub(super) struct Owner {
+    memory: memory::ConversationMemory,
     offline: bool,
     #[cfg(windows)]
     settings_open: Option<bool>,
@@ -157,6 +160,7 @@ impl Owner {
         Self {
             #[cfg(windows)]
             settings_open: None,
+            memory: Default::default(),
             offline: false,
             events: broadcast::channel(256).0,
             status: ControlStatus {
@@ -420,6 +424,14 @@ impl Owner {
             Control::Subscribe(reply) => {
                 let _ = reply.send(Ok(self.events.subscribe()));
             }
+            Control::ClearConversation(reply) => {
+                let result = self.interrupt(Paused).await;
+                self.memory = Default::default();
+                self.status.session_id = Uuid::new_v4().to_string();
+                self.resume_prompt = None;
+                let _ = self.events.send(SessionEvent::ConversationCleared);
+                let _ = reply.send(result);
+            }
             Control::Stop(reply) => {
                 let _ = reply.send(self.interrupt(Terminated).await);
             }
@@ -439,7 +451,7 @@ impl Owner {
     async fn overlay_event(&mut self, event: OverlayEvent) {
         match event {
             OverlayEvent::PauseClicked => {
-                if matches!(self.status.state, Listening | Running) {
+                if matches!(self.status.state, Listening | Running | Reviewing) {
                     let _ = self.interrupt(Paused).await;
                 }
             }
@@ -503,8 +515,9 @@ impl Owner {
             // While reviewing, the user owns the pointer and must reach the Pill.
             InputKind::Motion { dx, dy } => {
                 // A zero deadband opts into takeover even between commands.
-                let watching = running || (self.config.deadband_px == 0.
-                    && matches!(self.status.state, Ready | Listening));
+                let watching = running
+                    || (self.config.deadband_px == 0.
+                        && matches!(self.status.state, Ready | Listening));
                 if watching && dx.hypot(dy) > self.config.deadband_px {
                     let _ = self.interrupt(Paused).await;
                 }
@@ -542,6 +555,7 @@ impl Owner {
             } else if self.audio.is_none() && (caps.speech_input || caps.brain_audio_output) {
                 self.audio = Some(crate::audio::platform_audio()?);
             }
+            self.memory = Default::default();
             self.models = *models;
         }
         self.offline = self.disconnected();
@@ -592,6 +606,7 @@ impl Owner {
     }
 
     fn retire_generation(&mut self) {
+        self.memory.finish(true);
         self.replacement = None;
         self.partial(String::new());
         self.repeats.reset();
@@ -632,6 +647,9 @@ impl Owner {
         self.overlay.invalidate_feedback(self.status.generation_id);
         self.retire_generation();
         self.status.scene_revision += 1;
+        if state == Terminated {
+            self.memory = Default::default();
+        }
         self.status.state = state;
         self.status.review_id = None;
         self.pending = None;
@@ -678,6 +696,7 @@ impl Owner {
                         let _ = reply.send(Err(interrupted));
                     }
                 }
+                Completion::Refresh(_) => {}
                 Completion::Observed(reply, _) => {
                     let _ = reply.send(Err(interrupted));
                 }
@@ -822,6 +841,11 @@ impl Owner {
                 };
                 self.respond(reply, result);
             }
+            Completion::Refresh(result) => {
+                if let (Ok(observation), Some(brain)) = (result, &mut self.dialogue) {
+                    brain.observe(observation, self.status.scene_revision);
+                }
+            }
             Completion::Observed(reply, result) => {
                 let _ = reply.send(result);
             }
@@ -923,6 +947,18 @@ impl Owner {
     }
 
     async fn submit(&mut self, envelope: Envelope, update: Update, reply: Destination) {
+        if reply.command_id.is_some()
+            && crate::performance::current().is_some()
+            && let Err(reason) = self.memory.request(
+                &update,
+                self.last.as_ref().and_then(|o| o.active_window.as_ref()),
+            )
+        {
+            self.memory.needs_clarification();
+            self.overlay.activity("Waiting for clarification");
+            self.respond(reply, Ok(ResultMsg::Failed(reason.into())));
+            return;
+        }
         if let Some(rejected) = self.reject(&envelope, &update) {
             self.respond(reply, rejected);
             return;
@@ -974,6 +1010,7 @@ impl Owner {
             && gate::acts_on_desktop(&update)
             && self.repeats.blocks(&update)
         {
+            crate::performance::count("Repeated action blocked");
             self.respond(
                 reply,
                 Ok(self.nack(
@@ -1029,7 +1066,15 @@ impl Owner {
                     })
                     .await?;
                 }
-                if sequencing {
+                let interactive =
+                    reply.command_id.is_some() && crate::performance::current().is_some();
+                let stale = interactive
+                    && gate::acts_on_desktop(&update)
+                    && work
+                        .last
+                        .as_ref()
+                        .is_some_and(|o| o.captured_at.elapsed() >= Duration::from_millis(1500));
+                if sequencing || stale {
                     let baseline = work.before().await?;
                     let latest = work.capture(work.capture_request.clone()).await?;
                     if let Gate::Block(reason) = gate::recheck(&baseline, &latest) {
@@ -1045,12 +1090,26 @@ impl Owner {
                 }
                 let feedback = reply.command_id.is_some()
                     && !matches!(update, Update::Ready(Action::Inspect { .. }));
-                let result = work.execute(update).await?;
+                let typing = matches!(&update, Update::Ready(Action::Text(_)));
+                let result = match work.execute(update).await {
+                    Err(ControlError::Desktop(DesktopError::StaleObservation(_)))
+                        if interactive =>
+                    {
+                        work.last = None;
+                        work.capture(work.capture_request.clone()).await?;
+                        return Ok(ResultMsg::Failed(
+                            "Focus or screen changed. Inspect before replanning.".into(),
+                        ));
+                    }
+                    other => other?,
+                };
                 // Verification already supplies the post-action observation.
                 // Never label the pre-action frame as the Brain's next view.
                 if feedback
                     && matches!(result, ResultMsg::Executed { .. })
-                    && let Err(failure) = work.after().await
+                    && let Err(failure) = work
+                        .after_settled(if interactive && typing { 100 } else { 0 })
+                        .await
                 {
                     return Ok(failure);
                 }

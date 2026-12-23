@@ -28,6 +28,15 @@ pub(super) fn valid(steps: &[(Envelope, Update)], limit: usize) -> bool {
         {
             return false;
         }
+        // A click can move focus within the same window. Require a new
+        // observation and a separate decision before entering text or keys.
+        if matches!(u, Update::Ready(Action::Key { .. } | Action::Text(_)))
+            && steps[..i]
+                .iter()
+                .any(|(_, prior)| matches!(prior, Update::Ready(Action::Click { .. })))
+        {
+            return false;
+        }
         match u {
             Update::Ready(
                 Action::Text(_)
