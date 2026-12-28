@@ -20,8 +20,10 @@ const WORLD_NAME: &str = "ce-automation";
 const MISSING: &str = "__ce_missing__";
 const CALL_TIMEOUT: Duration = Duration::from_secs(15);
 const FAILURE: &str = "The page did not respond.";
-/// Screenshots sent to a model are scaled down to this width.
+/// Default width for the MCP screenshot tool.
 pub const SHOT_WIDTH: u32 = 1280;
+const AGENT_MAX_EDGE: u32 = 3840;
+const AGENT_JPEG_QUALITY: u8 = 95;
 
 /// Isolated world context per tab. `None` means the page refused one and the main world is used.
 fn worlds() -> &'static Mutex<HashMap<u32, Option<i64>>> {
@@ -812,10 +814,11 @@ pub fn wait_for(
     }
 }
 
-fn capture(app: &AppHandle, id: u32, format: &str) -> Result<Vec<u8>, String> {
-    let mut params = json!({ "format": format, "captureBeyondViewport": false });
-    if format == "jpeg" {
-        params["quality"] = json!(75);
+fn capture(app: &AppHandle, id: u32, jpeg_quality: Option<u8>) -> Result<Vec<u8>, String> {
+    let mut params = json!({ "format": "png", "captureBeyondViewport": false });
+    if let Some(quality) = jpeg_quality {
+        params["format"] = json!("jpeg");
+        params["quality"] = json!(quality);
     }
     let shot = cdp(app, id, "Page.captureScreenshot", params)?;
     let data = shot
@@ -834,17 +837,49 @@ pub struct Shot {
     pub height: u32,
 }
 
-/// A JPEG of the viewport no wider than `max_width`. `marks` draws the last snapshot's refs on it.
-pub fn screenshot(app: &AppHandle, id: u32, marks: bool, max_width: u32) -> Result<Shot, String> {
+fn viewport_jpeg(app: &AppHandle, id: u32, marks: bool, quality: u8) -> Result<Vec<u8>, String> {
     if marks {
         let _ = call(app, id, "__ce.marks(true)");
         thread::sleep(Duration::from_millis(60));
     }
-    let shot = capture(app, id, "jpeg");
+    let shot = capture(app, id, Some(quality));
     if marks {
         let _ = call(app, id, "__ce.marks(false)");
     }
-    shrink_jpeg(&shot?, max_width, 70)
+    shot
+}
+
+/// A JPEG of the viewport no wider than `max_width`. `marks` draws the last snapshot's refs on it.
+pub fn screenshot(app: &AppHandle, id: u32, marks: bool, max_width: u32) -> Result<Shot, String> {
+    shrink_jpeg(&viewport_jpeg(app, id, marks, 75)?, max_width, 70)
+}
+
+/// Live view and agent observations share the same resolution and encoding.
+pub fn agent_screenshot(app: &AppHandle, id: u32, marks: bool) -> Result<Shot, String> {
+    agent_frame(viewport_jpeg(app, id, marks, AGENT_JPEG_QUALITY)?)
+}
+
+fn agent_frame(bytes: Vec<u8>) -> Result<Shot, String> {
+    // Read only the header for normal frames. Re-encoding blurs small glyphs
+    // and would add a full decode/encode cycle to every live preview update.
+    let (width, height) =
+        image::ImageReader::with_format(std::io::Cursor::new(&bytes), image::ImageFormat::Jpeg)
+            .into_dimensions()
+            .map_err(|error| error.to_string())?;
+    if width.max(height) <= AGENT_MAX_EDGE {
+        return Ok(Shot {
+            bytes,
+            width,
+            height,
+        });
+    }
+    let image = image::load_from_memory(&bytes).map_err(|error| error.to_string())?;
+    let resized = image.resize(
+        AGENT_MAX_EDGE,
+        AGENT_MAX_EDGE,
+        image::imageops::FilterType::Lanczos3,
+    );
+    encode_jpeg(resized, AGENT_JPEG_QUALITY)
 }
 
 pub fn shrink_jpeg(bytes: &[u8], max_width: u32, quality: u8) -> Result<Shot, String> {
@@ -860,6 +895,10 @@ pub fn shrink_jpeg(bytes: &[u8], max_width: u32, quality: u8) -> Result<Shot, St
     } else {
         image
     };
+    encode_jpeg(image, quality)
+}
+
+fn encode_jpeg(image: image::DynamicImage, quality: u8) -> Result<Shot, String> {
     let mut out = Vec::new();
     let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality);
     image
@@ -873,9 +912,37 @@ pub fn shrink_jpeg(bytes: &[u8], max_width: u32, quality: u8) -> Result<Shot, St
     })
 }
 
+#[cfg(test)]
+mod agent_frame_tests {
+    use super::*;
+
+    #[test]
+    fn native_frames_keep_the_original_jpeg() {
+        for width in [800, 2560, 3840] {
+            let image = image::DynamicImage::new_rgb8(width, 32);
+            let original = encode_jpeg(image, AGENT_JPEG_QUALITY).unwrap();
+            let frame = agent_frame(original.bytes.clone()).unwrap();
+            assert_eq!((frame.width, frame.height), (width, 32));
+            assert_eq!(frame.bytes, original.bytes);
+        }
+    }
+
+    #[test]
+    fn oversized_frames_fit_without_cropping() {
+        for (width, height) in [(4096, 64), (64, 4096)] {
+            let image = image::DynamicImage::new_rgb8(width, height);
+            let original = encode_jpeg(image, AGENT_JPEG_QUALITY).unwrap();
+            let frame = agent_frame(original.bytes).unwrap();
+            assert_eq!((frame.width, frame.height), (width * 15 / 16, height * 15 / 16));
+            let decoded = image::load_from_memory(&frame.bytes).unwrap();
+            assert_eq!((decoded.width(), decoded.height()), (frame.width, frame.height));
+        }
+    }
+}
+
 /// Reads the visible page with Windows OCR. Finds text drawn in canvases and images.
 pub fn ocr(app: &AppHandle, id: u32) -> Result<String, String> {
-    let png = capture(app, id, "png")?;
+    let png = capture(app, id, None)?;
     ocr::recognize_png(&png)
 }
 
@@ -1013,7 +1080,7 @@ pub fn capture_clipped_thumb(
         return Some(crate::automation::jpeg_data_url(&shrunk.bytes));
     }
 
-    let full = capture(app, id, "jpeg").ok()?;
+    let full = capture(app, id, Some(75)).ok()?;
     let img = image::load_from_memory(&full).ok()?;
     let (img_w, img_h) = img.dimensions();
     if img_w == 0 || img_h == 0 {

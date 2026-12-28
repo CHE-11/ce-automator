@@ -126,6 +126,7 @@ pub fn tools(_auto: &AutomationSettings) -> Vec<Tool> {
             false,
             list_downloads,
         ),
+        super::download::spec(),
         tool(
             "save_file",
             "Save text, such as a report, CSV or JSON, as a file in the user's Downloads\\ce-agent folder. It shows in the downloads list.",
@@ -299,7 +300,7 @@ fn list_flows(ctx: &mut Ctx, _args: &Value) -> Result<Done, String> {
     )
 }
 
-fn run_flow(ctx: &mut Ctx, args: &Value) -> Result<Done, String> {
+pub(super) fn run_flow(ctx: &mut Ctx, args: &Value) -> Result<Done, String> {
     let flow_id = arg_str(args, "flowId");
     let vars: BTreeMap<String, String> = args
         .get("vars")
@@ -511,7 +512,7 @@ fn save_file(ctx: &mut Ctx, args: &Value) -> Result<Done, String> {
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or(name);
     let mime = mime_of(&saved_name);
-    downloads::record_completed(ctx.app, &url, &path, mime);
+    downloads::record_saved_file(ctx.app, &url, &path, mime, super::super::download_owner(ctx.id));
     ctx.artifact = Some(AgentArtifact {
         kind: "file".into(),
         title: saved_name.clone(),

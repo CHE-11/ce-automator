@@ -76,7 +76,10 @@ import type {
   AgentDelta,
   AgentDemoState,
   AgentDiagnostics,
+  AgentTabFrame,
   AgentMemoryItem,
+  AgentToolRecipe,
+  AgentToolTest,
   AgentPickedTarget,
   AgentPlanItem,
   AgentRun,
@@ -122,6 +125,7 @@ import type {
   FlowTargetTest,
   McpStatus,
   ModelPrice,
+  GatewayModel,
   SniffedEndpoint,
   AiKeyStatus,
   BackdropSupport,
@@ -555,8 +559,12 @@ export function clearAiKey(provider: string) {
   return invoke<AiKeyStatus>("clear_ai_key", { provider });
 }
 
-export function testAiConnection() {
-  return invoke<void>("test_ai_connection");
+export function testAiConnection(provider: string) {
+  return invoke<void>("test_ai_connection", { provider });
+}
+
+export function gatewayCatalog() {
+  return invoke<GatewayModel[]>("gateway_catalog");
 }
 
 export function listAiModels() {
@@ -1833,6 +1841,18 @@ export function onAgentDelta(handler: (delta: AgentDelta) => void): Promise<Unli
   return listen<AgentDelta>("agent-delta", (event) => handler(event.payload));
 }
 
+export function agentTools() {
+  return invoke<AgentToolRecipe[]>("agent_tools");
+}
+
+export function agentSaveTools(previous: AgentToolRecipe[], tools: AgentToolRecipe[]) {
+  return invoke<AgentToolRecipe[]>("agent_save_tools", { previous, tools });
+}
+
+export function agentTestTool(test: AgentToolTest) {
+  return invoke<string>("agent_test_tool", { ...test });
+}
+
 export function agentMemory() {
   return invoke<AgentMemoryItem[]>("agent_memory");
 }
@@ -1906,6 +1926,14 @@ export function agentPreviewPromptContext(url: string, goal: string) {
   return invoke<PromptMemorySelection>("agent_preview_prompt_context", { url, goal });
 }
 
+export function currentWebviewLabel() {
+  return getCurrentWebview().label;
+}
+
+export function agentTabFrame(tabId: number) {
+  return invoke<AgentTabFrame | null>("agent_tab_frame", { tabId });
+}
+
 export function agentPickTarget(tabId: number, mode: "element" | "list" = "element") {
   return invoke<AgentPickedTarget | null>("agent_pick_target", { tabId, mode });
 }
@@ -1928,6 +1956,10 @@ export function agentPromotePlaybook(runId: number, draft: PlaybookDraft) {
 
 export function agentCaptureDiagnostics(tabId: number) {
   return invoke<AgentDiagnostics>("agent_capture_diagnostics", { tabId });
+}
+
+export function agentAuditImage(imageId: string) {
+  return invoke<string | null>("agent_audit_image", { imageId });
 }
 
 export function agentAuditLog(limit = 80, tab?: number | null, since?: number | null) {
@@ -2132,11 +2164,6 @@ export function playbookImportCommit(
 
 export function onAgentChanged(handler: (runs: AgentRun[]) => void): Promise<UnlistenFn> {
   return listen<AgentRun[]>("agent-changed", (event) => handler(event.payload));
-}
-
-/** Opens or closes the agent panel beside this window's pages. `open` forces a state. */
-export function toggleAgentPanel(open?: boolean) {
-  return invoke<boolean>("toggle_agent_panel", { open: open ?? null });
 }
 
 /** Opens or closes the automations panel beside this window's pages. `open` forces a state. */

@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { BarChart3, ChevronsDownUp, ChevronsUpDown, ExternalLink, Link2, ListChecks } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { Activity, BarChart3, ChevronsDownUp, ChevronsUpDown, ExternalLink, Link2, ListChecks, Search, SlidersHorizontal } from "lucide-react";
 import type { AgentPlanItem, AgentRun } from "@type/browser";
 import { createTab } from "@/lib/browser-client";
 import { cn } from "@/lib/cn";
@@ -9,7 +9,7 @@ import { AgentPlan } from "./AgentPlan";
 import { AgentUsage } from "./AgentUsage";
 import { STATUS_TEXT, STATUS_TONE } from "./agent-styles";
 
-type Pin = "stats" | "plan" | "pages";
+type Pin = "stats" | "plan" | "pages" | "telemetry" | "cockpit" | "search";
 
 type TrailItem = {
   url: string;
@@ -66,14 +66,23 @@ type Props = {
   onPlanChange?: (plan: AgentPlanItem[]) => void;
   /** Match the page body horizontal padding so the sticky bar covers edge-to-edge. */
   page?: boolean;
+  livePhase?: string;
+  telemetry?: ReactNode;
+  cockpit?: ReactNode;
+  search: ReactNode;
+  matchCount?: number;
 };
 
-/** Sticky Stats / Plan / Pages controls above the chat transcript. */
-export function AgentChatPins({ id, run, filter, onFilter, onExpandAll, onCollapseAll, onPlanChange, page = false }: Props) {
+/** Sticky cards above the chat transcript. Only one detail panel opens at a time. */
+export function AgentChatPins({
+  id, run, filter, onFilter, onExpandAll, onCollapseAll, onPlanChange,
+  page = false, livePhase, telemetry, cockpit, search, matchCount,
+}: Props) {
   const [open, setOpen] = useState<Pin | null>(null);
   const trail = trailOf(run);
   const planDone = run.plan.filter((item) => item.status === "done" || item.status === "skipped").length;
   const active = isActiveRun(run);
+  const searchHint = matchCount == null ? "Find steps" : `${matchCount} ${matchCount === 1 ? "match" : "matches"}`;
 
   useEffect(() => {
     setOpen(null);
@@ -87,28 +96,34 @@ export function AgentChatPins({ id, run, filter, onFilter, onExpandAll, onCollap
     <button
       id={`${id}-${pin}`}
       type="button"
+      title={`${label} · ${hint}`}
       aria-expanded={open === pin}
-      aria-controls={`${id}-detail`}
+      aria-controls={open === pin ? `${id}-detail` : undefined}
       className={cn(
-        "flex min-w-0 flex-1 flex-col items-start gap-0.5 rounded-lg px-2.5 py-2 text-left ring-1 transition-colors",
+        "flex min-w-0 flex-1 flex-col items-start gap-0.5 rounded-lg py-2 text-left ring-1 transition-colors",
+        "px-1 @min-[420px]/pins:px-1.5 @min-[580px]/pins:px-2.5",
         open === pin ? "bg-zinc-800 ring-zinc-600" : "bg-zinc-900/80 ring-zinc-800 hover:bg-zinc-800/80",
+        pin === "search" && matchCount != null && "bg-sky-950/60 ring-sky-700",
       )}
       onClick={() => toggle(pin)}
     >
-      <span id={`${id}-${pin}-label`} className="flex items-center gap-1 text-[11px] font-medium text-zinc-200">
-        <Icon id={`${id}-${pin}-icon`} className="size-3.5 shrink-0 text-zinc-400" aria-hidden />
-        {label}
+      <span
+        id={`${id}-${pin}-label`}
+        className="flex w-full items-center gap-1 text-[11px] font-medium text-zinc-200 @max-[420px]/pins:text-[10px] @max-[360px]/pins:justify-center"
+      >
+        <Icon id={`${id}-${pin}-icon`} className="size-3.5 shrink-0 text-zinc-400 @min-[360px]/pins:hidden @min-[580px]/pins:block" aria-hidden />
+        <span id={`${id}-${pin}-name`} className="truncate @max-[360px]/pins:sr-only">{label}</span>
       </span>
-      <span id={`${id}-${pin}-hint`} className="w-full truncate text-[10px] text-zinc-500">
+      <span id={`${id}-${pin}-hint`} className="w-full truncate text-[10px] text-zinc-400 @max-[360px]/pins:sr-only">
         {hint}
       </span>
     </button>
   );
 
   return (
-    <div id={id} className={cn("sticky top-0 z-20 bg-zinc-950 pb-2 pt-5", page ? "-mx-4 px-4" : "-mx-3 px-3")}>
+    <div id={id} className={cn("@container/pins sticky top-0 z-20 bg-zinc-950 pb-2 pt-5", page ? "-mx-4 px-4" : "-mx-3 px-3")}>
       <div id={`${id}-row`} className="flex gap-1.5">
-        {pinButton("stats", "Stats", STATUS_TEXT[run.status], BarChart3)}
+        {pinButton("stats", "Stats", livePhase ?? STATUS_TEXT[run.status], BarChart3)}
         {pinButton(
           "plan",
           "Plan",
@@ -121,12 +136,25 @@ export function AgentChatPins({ id, run, filter, onFilter, onExpandAll, onCollap
           trail.length > 0 ? `${trail.length} · ${hostOf(trail[trail.length - 1].url)}` : "No pages yet",
           Link2,
         )}
+        {telemetry && pinButton("telemetry", "Telemetry", `${run.actions}/${run.maxSteps} actions`, Activity)}
+        {cockpit && pinButton("cockpit", "Cockpit", "Controls", SlidersHorizontal)}
+        {pinButton("search", "Search", searchHint, Search)}
       </div>
 
       {open ? (
         <div id={`${id}-detail`} className="mt-1.5 max-h-56 overflow-y-auto rounded-lg bg-zinc-900 p-3 ring-1 ring-zinc-800">
+          {open === "telemetry" && telemetry}
+          {open === "cockpit" && cockpit}
+          {open === "search" && (
+            <>
+              {search}
+              <span id={`${id}-search-count`} role="status" className="sr-only @max-[360px]/pins:not-sr-only text-[11px] text-sky-300">
+                {matchCount != null && searchHint}
+              </span>
+            </>
+          )}
           {open === "stats" ? (
-            <div id={`${id}-stats`} className="flex flex-col gap-2">
+            <div id={`${id}-stats-detail`} className="flex flex-col gap-2">
               <div id={`${id}-stats-status`} className="flex items-center gap-2 text-xs text-zinc-300">
                 <span id={`${id}-stats-dot`} className={cn("size-2 rounded-full", STATUS_TONE[run.status], active && run.status === "running" && "animate-pulse")} />
                 {STATUS_TEXT[run.status]}
@@ -138,7 +166,7 @@ export function AgentChatPins({ id, run, filter, onFilter, onExpandAll, onCollap
           {open === "plan" ? (
             run.plan.length > 0 ? (
               <AgentPlan
-                id={`${id}-plan`}
+                id={`${id}-plan-detail`}
                 plan={run.plan}
                 embedded
                 editable={run.source === "agent" && !!onPlanChange}
@@ -205,7 +233,7 @@ export function AgentChatPins({ id, run, filter, onFilter, onExpandAll, onCollap
       ) : null}
 
       <div id={`${id}-filters`} className="mt-1.5 flex items-center gap-1 px-0.5">
-        <div id={`${id}-filters-tabs`} role="tablist" aria-label="Show" className="flex min-w-0 flex-1 gap-1">
+        <div id={`${id}-filters-tabs`} role="tablist" aria-label="Show" className="flex min-w-0 flex-1 flex-wrap gap-1">
           {AGENT_TIMELINE_FILTERS.map((item) => (
             <button
               id={`${id}-filter-${item.value}`}
@@ -215,6 +243,7 @@ export function AgentChatPins({ id, run, filter, onFilter, onExpandAll, onCollap
               aria-selected={filter === item.value}
               className={cn(
                 "rounded-full px-2 py-0.5 text-[11px] text-zinc-400 ring-1 ring-zinc-800 hover:text-zinc-100",
+                "@max-[300px]/pins:px-1",
                 filter === item.value && "bg-zinc-800 text-zinc-100",
               )}
               onClick={() => onFilter(item.value)}
@@ -232,7 +261,7 @@ export function AgentChatPins({ id, run, filter, onFilter, onExpandAll, onCollap
             onClick={onExpandAll}
           >
             <ChevronsUpDown id={`${id}-expand-all-icon`} className="size-3" aria-hidden />
-            Expand all
+            <span id={`${id}-expand-all-label`} className="@max-[420px]/pins:sr-only">Expand all</span>
           </button>
           <button
             id={`${id}-collapse-all`}
@@ -242,7 +271,7 @@ export function AgentChatPins({ id, run, filter, onFilter, onExpandAll, onCollap
             onClick={onCollapseAll}
           >
             <ChevronsDownUp id={`${id}-collapse-all-icon`} className="size-3" aria-hidden />
-            Collapse all
+            <span id={`${id}-collapse-all-label`} className="@max-[420px]/pins:sr-only">Collapse all</span>
           </button>
         </div>
       </div>

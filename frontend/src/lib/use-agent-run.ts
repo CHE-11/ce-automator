@@ -203,8 +203,8 @@ function resolveListed(windowRuns: AgentRun[], tabId: number | null | undefined,
 }
 
 /** Agent runs for this window, the run on show, and the actions the panel offers. */
-export function useAgentRun() {
-  const { runs } = useAgentRuns();
+export function useAgentRun(acrossWindows = false) {
+  const { runs, loaded: runsLoaded } = useAgentRuns();
   const tabs = useTabs();
   const settings = useSettings();
   const label = windowLabel();
@@ -212,7 +212,8 @@ export function useAgentRun() {
   const [error, setError] = useState<string | null>(null);
   const [details, setDetails] = useState<Record<number, AgentRun>>({});
   const [options, setOptions] = useState<Partial<AgentDraftOptions>>(loadOptions);
-  const windowRuns = runs.filter((run) => run.window === label);
+  // A page can host a chat whose working tab and run belong to another window.
+  const windowRuns = runs.filter((run) => run.window === label || (acrossWindows && run.source === "agent"));
   const activeTab = tabs.windowTabs.find((tab) => tab.id === tabs.activeId) ?? null;
   const activeTabId = activeTab?.id ?? null;
   const tabKey = activeTabId == null ? null : String(activeTabId);
@@ -271,39 +272,31 @@ export function useAgentRun() {
     if (tabId == null) {
       return;
     }
-    setTabRuns((previous) => {
-      const next = { ...previous, [String(tabId)]: value };
-      saveTabRuns(next);
-      return next;
-    });
+    const next = { ...loadTabRuns(), [String(tabId)]: value };
+    saveTabRuns(next);
+    setTabRuns(next);
   };
 
   // Drop bindings for tabs that no longer exist, and clear stale run ids.
-  const runIds = useRef(new Set(windowRuns.map((item) => item.id)));
-  runIds.current = new Set(windowRuns.map((item) => item.id));
   useEffect(() => {
-    const openTabs = new Set(tabs.windowTabs.map((tab) => String(tab.id)));
-    setTabRuns((previous) => {
-      let changed = false;
-      const next: TabRunMap = {};
-      for (const [key, value] of Object.entries(previous)) {
-        if (!openTabs.has(key)) {
-          changed = true;
-          continue;
-        }
-        if (value !== "new" && !runIds.current.has(value)) {
-          changed = true;
-          continue;
-        }
-        next[key] = value;
+    if (!tabs.loaded || !runsLoaded) return;
+    const runIds = new Set(runs.map((item) => item.id));
+    const openTabs = new Set(tabs.allTabs.map((tab) => String(tab.id)));
+    // Another window may have bound a chat since our last render.
+    const saved = loadTabRuns();
+    let changed = false;
+    for (const [key, value] of Object.entries(saved)) {
+      if (!openTabs.has(key) || (value !== "new" && !runIds.has(value))) {
+        delete saved[key];
+        changed = true;
       }
-      if (!changed && Object.keys(next).length === Object.keys(previous).length) {
-        return previous;
-      }
-      saveTabRuns(next);
-      return next;
-    });
-  }, [tabs.windowTabs, runs]);
+    }
+    if (changed) saveTabRuns(saved);
+    setTabRuns((previous) =>
+      Object.keys(previous).length === Object.keys(saved).length &&
+      Object.keys(saved).every((key) => previous[key] === saved[key]) ? previous : saved,
+    );
+  }, [tabs.loaded, tabs.allTabs, runsLoaded, runs]);
 
   const listedId = listed?.id;
   const listedCount = listed?.stepCount;

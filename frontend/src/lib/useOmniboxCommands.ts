@@ -15,7 +15,6 @@ import {
   sendUiCommand,
   sleepOtherTabs,
   startFlowRecording,
-  toggleAgentPanel,
   toggleAutomationPanel,
   toggleScriptingPanel,
   toggleConsolePanel,
@@ -44,7 +43,6 @@ function closedLabel(entry: ClosedEntry) {
 /** Whether selecting this address bar suggestion opens a popup. */
 function toolOpensPopup(id: string, hasTab: boolean) {
   switch (id) {
-    case "agent":
     case "automations":
     case "record-flow":
     case "scripting":
@@ -102,7 +100,6 @@ export function useOmniboxCommands(
       { id: "find", title: "Find in page", hint: "Ctrl+F", group: "Action", run: () => sendUiCommand("find") },
       { id: "find-all", title: "Find in all tabs", hint: "Ctrl+Shift+F", group: "Action", run: () => sendUiCommand("find-all") },
       { id: "agent", title: "Agent", hint: "ce://agent", group: "Action", keywords: "ai chat automate browser task", run: () => createTab("ce://agent") },
-      { id: "agent-panel", title: "Agent panel", hint: "Ctrl+Shift+Y", group: "Action", keywords: "ai automate browser task sidebar", run: () => toggleAgentPanel(true) },
       { id: "automations-panel", title: "Automations panel", hint: "Beside the page", group: "Action", keywords: "flows record macros", run: () => toggleAutomationPanel(true) },
       { id: "scripting-panel", title: "Scripting", hint: "Beside the page", group: "Action", keywords: "javascript typescript python css console editor", run: () => toggleScriptingPanel(true) },
       { id: "console-panel", title: "Console", hint: "Ctrl+Shift+J", group: "Action", keywords: "javascript repl devtools evaluate log", run: () => toggleConsolePanel(true) },
@@ -168,7 +165,6 @@ export function useOmniboxCommands(
         if (tool.id === "debug-hud") {
           return debugToggleHud();
         }
-        if (tool.id === "agent") return toggleAgentPanel(true);
         if (tool.id === "automations") return toggleAutomationPanel(true);
         if (tool.id === "console") return toggleConsolePanel(true);
         if (tool.id === "scripting") return toggleScriptingPanel(true);

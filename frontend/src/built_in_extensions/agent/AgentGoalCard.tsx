@@ -1,8 +1,10 @@
 import { useState } from "react";
-import { ChevronDown, ChevronRight, CornerLeftUp, GitFork, KeyRound, LayoutGrid, Rocket, Users } from "lucide-react";
+import { ChevronDown, ChevronRight, CornerLeftUp, Download, GitFork, KeyRound, LayoutGrid, Rocket, Users } from "lucide-react";
 import type { AgentRun } from "@type/browser";
 import { Button } from "@/components/Button";
 import { IconButton } from "@/components/IconButton";
+import { DownloadRow } from "@/features/Downloads/DownloadRow";
+import { useDownloads } from "@/lib/use-browser";
 import { cn } from "@/lib/cn";
 import { isActiveRun } from "@/lib/use-agent-run";
 import { formatTokens, STATUS_TEXT, STATUS_TONE } from "./agent-styles";
@@ -18,13 +20,19 @@ type Props = {
 /** Compact run chrome: helpers, fork origin, and parent link. The goal itself is a chat message. */
 export function AgentGoalCard({ run, helpers, onSelect, onCompareFork, onOpenSwarm }: Props) {
   const [expanded, setExpanded] = useState<Record<number, boolean>>({});
+  const [collapsedRun, setCollapsedRun] = useState<number | null>(null);
+  const helpersOpen = collapsedRun !== run.id;
+  const HelpersChevron = helpersOpen ? ChevronDown : ChevronRight;
   const active = isActiveRun(run);
   const fullAuto = active && run.autonomy === "full";
   const passwordAutofill = active && !!run.access?.passwordAutofill;
   const forkedFrom = run.forkedFrom ?? null;
   const helperRunning = helpers.filter((helper) => isActiveRun(helper) && !helper.approval).length;
   const helperNeedsApproval = helpers.filter((helper) => !!helper.approval).length;
-  if (!fullAuto && !passwordAutofill && helpers.length === 0 && run.parent === null && !forkedFrom) {
+  const downloads = useDownloads().filter((item) =>
+    item.agentRun?.id === run.id && item.agentRun.started === run.started
+  );
+  if (!downloads.length && !fullAuto && !passwordAutofill && helpers.length === 0 && run.parent === null && !forkedFrom) {
     return null;
   }
 
@@ -72,14 +80,37 @@ export function AgentGoalCard({ run, helpers, onSelect, onCompareFork, onOpenSwa
           ) : null}
         </div>
       ) : null}
+      {downloads.length > 0 && (
+        <details key={run.id} id="agent-goal-downloads" className="group/downloads rounded-lg bg-zinc-900/70 ring-1 ring-zinc-800">
+          <summary id="agent-goal-downloads-toggle" className="flex cursor-pointer list-none items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs text-zinc-300 hover:text-white focus-visible:outline-sky-400">
+            <ChevronRight aria-hidden className="size-3 group-open/downloads:rotate-90" />
+            <Download aria-hidden className="size-3.5 text-sky-400" />
+            Downloads
+            <span id="agent-goal-download-count" className="rounded bg-zinc-800 px-1.5 text-[11px] tabular-nums">{downloads.length}</span>
+          </summary>
+          <div id="agent-goal-download-list" className="max-h-60 overflow-y-auto border-t border-zinc-800 p-1">
+            {downloads.map((item) => <DownloadRow key={item.id} item={item} compact />)}
+          </div>
+        </details>
+      )}
       {helpers.length > 0 ? (
         <div id="agent-panel-goal-helpers" className="rounded-lg bg-zinc-900/70 p-2 ring-1 ring-zinc-800">
-          <div id="agent-panel-goal-helpers-title" className="mb-1.5 flex items-center gap-1.5 text-[11px] text-zinc-400">
-            <Users id="agent-panel-goal-helpers-icon" className="size-3 text-sky-400" aria-hidden />
-            <span>Helpers</span>
-            <span id="agent-panel-goal-helpers-count" className="rounded bg-zinc-800 px-1 py-0 text-[10px] text-zinc-400">
-              {helpers.length}
-            </span>
+          <div id="agent-panel-goal-helpers-title" className="flex items-center gap-1.5 text-[11px] text-zinc-400">
+            <button
+              id="agent-panel-goal-helpers-toggle"
+              type="button"
+              aria-expanded={helpersOpen}
+              aria-controls="agent-panel-goal-helpers-list"
+              className="flex grow items-center gap-1.5 rounded py-1 hover:text-zinc-100 focus-visible:outline-sky-400"
+              onClick={() => setCollapsedRun(helpersOpen ? run.id : null)}
+            >
+              <HelpersChevron id="agent-panel-goal-helpers-chevron" className="size-3 shrink-0" aria-hidden />
+              <Users id="agent-panel-goal-helpers-icon" className="size-3 shrink-0 text-sky-400" aria-hidden />
+              <span id="agent-panel-goal-helpers-label">Helpers</span>
+              <span id="agent-panel-goal-helpers-count" className="rounded bg-zinc-800 px-1 text-[10px] text-zinc-400">
+                {helpers.length}
+              </span>
+            </button>
             {onOpenSwarm ? (
               <button
                 id="agent-panel-goal-swarm-open"
@@ -100,7 +131,7 @@ export function AgentGoalCard({ run, helpers, onSelect, onCompareFork, onOpenSwa
               </button>
             ) : null}
           </div>
-          <ul id="agent-panel-goal-helpers-list" className="flex flex-col gap-1.5">
+          <ul id="agent-panel-goal-helpers-list" className={cn("mt-1.5 flex-col gap-1.5", helpersOpen ? "flex" : "hidden")}>
             {helpers.map((helper) => {
               const helperActive = isActiveRun(helper);
               const hasResult = !helperActive && helper.result.trim().length > 0;

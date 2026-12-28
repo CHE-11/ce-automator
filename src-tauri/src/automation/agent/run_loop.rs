@@ -482,7 +482,7 @@ fn drive(
                 &setup.instructions,
                 setup.follow_up.as_deref(),
             );
-        let observation = observe::observe(app, tab, &setup.window, with_shot);
+        let observation = observe::observe(app, tab, id, with_shot);
         if checkpoint(id).is_err() {
             return stopped();
         }
@@ -538,7 +538,8 @@ fn drive(
         observe::prune(messages);
         let autonomy = with_run(id, |state| state.run.autonomy.clone()).unwrap_or_default();
         let access = runs::access(id);
-        let tools = tools::all(&auto, setup.helper, &access);
+        let mut tools = tools::all(&auto, setup.helper, &access);
+        tools.extend(tools::recipes::available(app, &access, &observation.url));
         let specs: Vec<ToolSpec> = tools.iter().map(|tool| tool.spec.clone()).collect();
         let nav_domain = runs::nav_domain(id);
         let (system, selection) = prompt::system_prompt_with_selection(

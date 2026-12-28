@@ -100,7 +100,7 @@ export function AgentLimitsMenu({
             <TokenField
               id={`${id}-output-tokens`}
               label="Output tokens"
-              hint="Reply length. On Claude, thinking raises a number under 8192."
+              hint="Maximum reply length in tokens."
               value={outputTokens}
               bounds={AI_OUTPUT_TOKENS}
               onChange={onOutputTokens}

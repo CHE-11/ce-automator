@@ -28,6 +28,7 @@ import type {
 } from "@type/browser";
 import { FavIcon } from "@/components/FavIcon";
 import { IconButton } from "@/components/IconButton";
+import { agentWindowName } from "@/lib/agent-tabs";
 import { commandMatches, type AgentCommand, type ComposerMode } from "@/lib/agent-commands";
 import {
   agentCaptureDiagnostics,
@@ -96,8 +97,9 @@ type Props = {
   /** Opens the multi-model arena, seeded with the current draft text. */
   onOpenArena?: (draftText: string) => void;
   activeTabId?: number | null;
-  onPickTarget?: (mode: "element" | "list") => Promise<AgentPickedTarget | null>;
-  onFlashTarget?: (target: AgentPickedTarget) => void;
+  pickMentionedTab?: boolean;
+  onPickTarget?: (tabId: number, mode: "element" | "list") => Promise<AgentPickedTarget | null>;
+  onFlashTarget?: (tabId: number, target: AgentPickedTarget) => void;
   /** Clears the shown chat and focuses this input. */
   onNewTask?: () => void;
 };
@@ -287,7 +289,6 @@ function findMenu(
   const datasetList = datasets ?? [];
   const items: MentionItem[] = [];
 
-
   if (needle === "dataset" || needle.startsWith("dataset:") || needle.startsWith("dataset ")) {
     const sub = needle.replace(/^dataset[:\s]*/, "").trim();
     for (const ds of datasetList) {
@@ -301,11 +302,11 @@ function findMenu(
   if (needle.startsWith("tab:") || needle.startsWith("tab ")) {
     const sub = needle.replace(/^tab[:\s]*/, "").trim();
     for (const tab of tabs) {
-      if (!sub || tab.title.toLowerCase().includes(sub) || tab.url.toLowerCase().includes(sub)) {
+      if (!sub || tab.title.toLowerCase().includes(sub) || tab.url.toLowerCase().includes(sub) || agentWindowName(tab).toLowerCase().includes(sub)) {
         items.push({ kind: "tab", id: String(tab.id), tab });
       }
     }
-    return items.length > 0 ? { kind: "mention", items: items.slice(0, 8), at, caret } : null;
+    return items.length > 0 ? { kind: "mention", items, at, caret } : null;
   }
 
   if (programs.length > 0 && (needle === "program" || needle.startsWith("program:") || needle.startsWith("program "))) {
@@ -320,6 +321,15 @@ function findMenu(
 
   if (hasActiveTab && (!needle || "console".includes(needle) || "diagnostics".includes(needle) || "errors".includes(needle))) {
     items.push({ kind: "console", id: "console" });
+  }
+  if (tabs.length && "tab".startsWith(needle)) {
+    items.push({
+      kind: "category",
+      id: "tab",
+      prefix: "@tab:",
+      label: "tab",
+      hint: "Browse open tabs by title, URL, or window",
+    });
   }
   if (!needle || "dataset".startsWith(needle)) {
     items.push({
@@ -347,7 +357,7 @@ function findMenu(
     }
   }
   for (const tab of tabs) {
-    if (!needle || tab.title.toLowerCase().includes(needle) || tab.url.toLowerCase().includes(needle)) {
+    if (!needle || tab.title.toLowerCase().includes(needle) || tab.url.toLowerCase().includes(needle) || agentWindowName(tab).toLowerCase().includes(needle)) {
       items.push({ kind: "tab", id: String(tab.id), tab });
       if (items.length >= 9) {
         break;
@@ -434,6 +444,7 @@ export function AgentComposer({
   onOpenPrompt,
   onOpenArena,
   activeTabId = null,
+  pickMentionedTab = false,
   onPickTarget,
   onFlashTarget,
   onNewTask,
@@ -452,7 +463,7 @@ export function AgentComposer({
   const automationsFetching = useRef(false);
   const [text, setTextState] = useState(() => drafts.get(draftKey) ?? "");
   const [attachments, setAttachments] = useState<AgentAttachment[]>([]);
-  const [pinnedTargets, setPinnedTargets] = useState<AgentPickedTarget[]>([]);
+  const [pinnedTargets, setPinnedTargets] = useState<(AgentPickedTarget & { sourceTabId: number })[]>([]);
   const [pickingMode, setPickingMode] = useState<"element" | "list" | null>(null);
   const [capturingDiagnostics, setCapturingDiagnostics] = useState(false);
   const [targetMenuOpen, setTargetMenuOpen] = useState(false);
@@ -472,7 +483,11 @@ export function AgentComposer({
   useDismiss(promptMenuRoot, promptMenuOpen, closePromptMenu);
   useDismiss(targetMenuRoot, targetMenuOpen, closeTargetMenu);
 
-  const resolvedTabId = activeTabId ?? tabs[0]?.id ?? null;
+  const mentionedTabs = mentions.flatMap((mention) =>
+    mention.kind === "tab" && text.includes(mention.token) ? [mention.id] : [],
+  );
+  const resolvedTabId = pickMentionedTab ? mentionedTabs[0] ?? activeTabId : activeTabId;
+  const missingMention = pickMentionedTab && mentionedTabs.some((id) => !tabs.some((tab) => tab.id === id));
   const canPickTarget = !!onPickTarget && !disabled;
   const [programCatalog, setProgramCatalog] = useState<DesktopProgramRef[] | null>(null);
   useEffect(() => {
@@ -718,17 +733,22 @@ export function AgentComposer({
       return;
     }
     setTargetMenuOpen(false);
+    if (resolvedTabId == null || missingMention) {
+      setAttachNote("Choose an open page with @ or Permissions before picking a target.");
+      return;
+    }
     setAttachNote(null);
     setPickingMode(pickMode);
     try {
-      const picked = await onPickTarget(pickMode);
+      const picked = await onPickTarget(resolvedTabId, pickMode);
       if (picked) {
-        setPinnedTargets((previous) => [...previous.filter((entry) => entry.id !== picked.id), picked]);
+        setPinnedTargets((previous) => [...previous.filter((entry) => entry.id !== picked.id), { ...picked, sourceTabId: resolvedTabId }]);
       }
     } catch (reason: unknown) {
       setAttachNote(reason instanceof Error ? reason.message : String(reason));
     } finally {
       setPickingMode(null);
+      input.current?.focus({ preventScroll: true });
     }
   };
 
@@ -741,13 +761,14 @@ export function AgentComposer({
       setAttachNote("Remove images or pick a vision model before sending.");
       return;
     }
-    const contextTabs = mentions.flatMap((mention) =>
-      mention.kind === "tab" && value.includes(mention.token) ? [mention.id] : [],
-    );
+    if (missingMention || pinnedTargets.some((target) => target.sourceTabId !== resolvedTabId)) {
+      setAttachNote("The selected tab changed. Remove unavailable mentions or pick the target again.");
+      return;
+    }
     const mentionedPrograms = mentions.flatMap((mention) =>
       mention.kind === "program" && value.includes(mention.token) ? [mention.program] : [],
     );
-    onSubmit(value, [...new Set(contextTabs)], attachments, pinnedTargets, mentionedPrograms);
+    onSubmit(value, [...new Set(mentionedTabs)], attachments, pinnedTargets.map(({ sourceTabId, ...target }) => target), mentionedPrograms);
     setText("");
     setAttachments([]);
     setPinnedTargets([]);
@@ -823,7 +844,10 @@ export function AgentComposer({
       return;
     }
     const tab = item.tab;
-    const token = mentionToken(tab);
+    const name = mentionToken(tab);
+    const token = tabs.some((other) => other.id !== tab.id && mentionToken(other) === name)
+      ? `${name} [${agentWindowName(tab)}, tab ${tab.id}]`
+      : name;
     const next = `${text.slice(0, menu.at)}${token} ${text.slice(menu.caret)}`;
     setText(next);
     setMentions((previous) => [
@@ -1023,7 +1047,7 @@ export function AgentComposer({
                     "flex min-w-0 items-center gap-1.5 text-left",
                     canFlash && "cursor-pointer hover:text-sky-300",
                   )}
-                  onClick={() => canFlash && onFlashTarget?.(target)}
+                  onClick={() => canFlash && onFlashTarget?.(target.sourceTabId, target)}
                 >
                   {target.thumb ? (
                     <img
@@ -1221,7 +1245,7 @@ export function AgentComposer({
                             onMouseEnter={() => setHighlight(index)}
                             onClick={() => pick(index)}
                           >
-                            {item.id === "program" ? (
+                            {item.id === "program" || item.id === "tab" ? (
                               <AppWindow id={`agent-composer-menu-cat-${item.id}-icon`} className="mt-0.5 size-3.5 shrink-0 text-sky-400" aria-hidden />
                             ) : (
                               <Database id={`agent-composer-menu-cat-${item.id}-icon`} className="mt-0.5 size-3.5 shrink-0 text-teal-400" aria-hidden />
@@ -1301,7 +1325,9 @@ export function AgentComposer({
                           <span id={`agent-composer-menu-tab-${tab.id}-title`} className="min-w-0 flex-1 truncate text-xs text-zinc-100">
                             {tab.title || tab.url}
                           </span>
-                          <span className="shrink-0 text-[10px] text-zinc-500">Tab</span>
+                          <span id={`agent-composer-menu-tab-${tab.id}-window`} className="shrink-0 text-[10px] text-zinc-500">
+                            {agentWindowName(tab)}
+                          </span>
                         </button>
                       </li>
                     );
@@ -1421,7 +1447,7 @@ export function AgentComposer({
         <textarea
           id="agent-composer-input"
           ref={input}
-          className={cn(inputClassName, "min-h-20 max-h-[50vh] resize-none pb-9")}
+          className={cn(inputClassName, "min-h-20 max-h-[50vh] resize-none pb-12")}
           style={{ height: inputHeight }}
           rows={3}
           value={text}

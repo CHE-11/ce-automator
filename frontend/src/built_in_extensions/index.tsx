@@ -4,7 +4,6 @@ import { PageControlsButton } from "./page-controls/PageControlsButton";
 import { ClearCacheButton } from "./clear-cache/ClearCacheButton";
 import { ClearSiteDataButton } from "./clear-site-data/ClearSiteDataButton";
 import { PageCaptureButton } from "./page-capture/PageCaptureButton";
-import { AgentButton } from "./automation/AgentButton";
 import { AutomationsButton } from "./automation/AutomationsButton";
 import { ExtractButton } from "./automation/ExtractButton";
 import { RecordFlowButton } from "./automation/RecordFlowButton";
@@ -35,8 +34,6 @@ export function ToolbarIcon({ id, activeTab, settings }: { id: string; activeTab
       return <ScriptingButton />;
     case "console":
       return <ConsoleButton />;
-    case "agent":
-      return <AgentButton />;
     case "automations":
       return <AutomationsButton />;
     case "record-flow":

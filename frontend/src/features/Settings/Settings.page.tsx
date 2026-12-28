@@ -7,6 +7,8 @@ import { Skeleton, SkeletonRows } from "@/components/Skeleton";
 import { defaultSettings, saveSettings } from "@/lib/browser-client";
 import { useRoute } from "@/lib/route";
 import { isAgentSetting } from "@/lib/settings-route";
+import { useAiCredentials } from "@/lib/ai/useAiCredentials";
+import { useAiModels } from "@/lib/ai/useAiModels";
 import { useSettings } from "@/lib/use-browser";
 import { SETTINGS_INDEX } from "./settings-index";
 import { AdBlockSection } from "./sections/AdBlockSection";
@@ -164,8 +166,7 @@ function SettingsView({ agentSetup, focusId }: { agentSetup: boolean; focusId: s
           ) : null}
           {agentSetup ? (
             <>
-              <AiSection {...sectionProps} />
-              <AutomationSection {...sectionProps} />
+              <AgentSettings key={settings.aiProvider} {...sectionProps} />
               <McpSection {...sectionProps} />
             </>
           ) : (
@@ -191,5 +192,16 @@ function SettingsView({ agentSetup, focusId }: { agentSetup: boolean; focusId: s
         </SettingsValuesProvider>
       </SettingsQueryProvider>
     </PageShell>
+  );
+}
+
+function AgentSettings(props: SettingsSectionProps) {
+  const credentials = useAiCredentials(props.settings.aiProvider);
+  const fetched = useAiModels(props.settings.aiProvider, credentials.validated);
+  return (
+    <>
+      <AiSection {...props} credentials={credentials} fetched={fetched} />
+      <AutomationSection {...props} fetched={fetched} />
+    </>
   );
 }

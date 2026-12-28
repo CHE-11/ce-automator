@@ -25,6 +25,7 @@ pub mod scrub;
 use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
@@ -104,24 +105,77 @@ pub struct AuditEntry {
     pub url: String,
     pub action: String,
     pub detail: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_id: Option<String>,
+}
+
+// The log and live events carry only a lookup key. Keep the model's original
+// JPEG in this process, bounded independently of the number of open inspectors.
+#[derive(Default)]
+struct AuditImages(VecDeque<(String, String, String)>);
+
+impl AuditImages {
+    fn insert(&mut self, profile: String, jpeg: &str) -> Option<String> {
+        const MAX_BYTES: usize = 32 * 1024 * 1024;
+        if jpeg.is_empty() || jpeg.len() > MAX_BYTES {
+            return None;
+        }
+        let id = format!("{:032x}", rand::random::<u128>());
+        let mut bytes = self.0.iter().map(|(_, _, data)| data.len()).sum::<usize>() + jpeg.len();
+        while self.0.len() >= 50 || bytes > MAX_BYTES {
+            bytes -= self.0.pop_front()?.2.len();
+        }
+        self.0.push_back((profile, id.clone(), jpeg.to_owned()));
+        Some(id)
+    }
+
+    fn get(&self, profile: &str, id: &str) -> Option<&str> {
+        self.0.iter().find(|(owner, key, _)| owner == profile && key == id)
+            .map(|(_, _, data)| data.as_str())
+    }
+}
+
+static AUDIT_IMAGES: Mutex<AuditImages> = Mutex::new(AuditImages(VecDeque::new()));
+
+pub fn audit_image(id: &str) -> Option<String> {
+    let profile = crate::profiles::active_id();
+    let images = AUDIT_IMAGES.lock().ok()?;
+    let jpeg = images.get(&profile, id)?;
+    Some(format!("data:image/jpeg;base64,{jpeg}"))
 }
 
 /// Appends one automated action to `automation-log.jsonl` in the profile folder.
 pub fn audit(app: &AppHandle, source: &str, tab: u32, action: &str, detail: &str) {
+    audit_with_image(app, source, tab, action, detail, None);
+}
+
+fn audit_with_image(
+    app: &AppHandle,
+    source: &str,
+    tab: u32,
+    action: &str,
+    detail: &str,
+    image: Option<&str>,
+) {
     let path = paths::data_file(app, LOG_FILE);
     if fs::metadata(&path).is_ok_and(|meta| meta.len() > LOG_LIMIT) {
         let _ = fs::rename(&path, path.with_extension("jsonl.old"));
     }
-    let url = tabs::tab_info(app, tab)
-        .map(|info| info.url)
-        .unwrap_or_default();
+    let info = tabs::tab_info(app, tab);
+    let image_id = image
+        .filter(|_| tab == 0 || info.as_ref().is_some_and(|tab| !tab.ephemeral))
+        .and_then(|jpeg| {
+            let profile = crate::profiles::active_id();
+            AUDIT_IMAGES.lock().ok()?.insert(profile, jpeg)
+        });
     let entry = AuditEntry {
         at: now_ms(),
         source: source.to_string(),
         tab,
-        url,
+        url: info.map(|info| info.url).unwrap_or_default(),
         action: action.to_string(),
         detail: clip(detail, 400),
+        image_id,
     };
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
@@ -179,7 +233,15 @@ pub fn read_audit_log(
     let Ok(file) = File::open(path) else {
         return Vec::new();
     };
-    parse_audit_lines(BufReader::new(file), limit, tab, since)
+    let mut entries = parse_audit_lines(BufReader::new(file), limit, tab, since);
+    let profile = crate::profiles::active_id();
+    let images = AUDIT_IMAGES.lock().ok();
+    for entry in &mut entries {
+        entry.image_id = entry.image_id.take().filter(|id| {
+            images.as_ref().is_some_and(|cache| cache.get(&profile, id).is_some())
+        });
+    }
+    entries
 }
 
 /// Resolves `{{secret:name}}` placeholders from the automation vault. Returns the text and
@@ -238,6 +300,24 @@ mod tests {
         assert_eq!(civil_from_days(20_454), (2026, 1, 1));
         assert_eq!(mask_secrets("user {{secret:pw}} end"), "user ••• end");
         assert_eq!(clip("abcdef", 3), "abc…");
+    }
+
+    #[test]
+    fn look_images_stay_with_their_entries_and_expire() {
+        let mut cache = AuditImages::default();
+        let first = cache.insert("a".into(), "first").unwrap();
+        let second = cache.insert("a".into(), "second").unwrap();
+        assert_eq!(cache.get("a", &first), Some("first"));
+        assert_eq!(cache.get("b", &first), None);
+        let entry = AuditEntry { image_id: Some(second.clone()), ..Default::default() };
+        let line = serde_json::to_string(&entry).unwrap();
+        assert!(!line.contains("second"));
+        assert_eq!(serde_json::from_str::<AuditEntry>(&line).unwrap(), entry);
+        for _ in 0..49 {
+            cache.insert("a".into(), "new");
+        }
+        assert_eq!(cache.get("a", &first), None);
+        assert_eq!(cache.get("a", &second), Some("second"));
     }
 
     #[test]

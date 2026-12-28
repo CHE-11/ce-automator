@@ -396,6 +396,9 @@ pub struct AgentRun {
     pub download: Option<AgentNotice>,
     /// The tab or window the last page action opened.
     pub opened_tab: Option<AgentNotice>,
+    /// Live tab IDs for the inspector. Never restore them into another session.
+    #[serde(skip_deserializing, skip_serializing_if = "Vec::is_empty")]
+    pub opened_tab_ids: Vec<u32>,
     /// Latest desktop screenshot, as a small JPEG data URL.
     pub screen: Option<String>,
     /// Title of the window in `screen`, when the shot is one window.
@@ -500,6 +503,8 @@ pub(super) struct RunState {
     pub flow_steps: Vec<FlowStep>,
     /// Tabs this run opened, which it may close.
     pub opened: Vec<u32>,
+    /// Tabs spawned by page actions are visible in the inspector but confer no ownership.
+    spawned_tabs: Vec<u32>,
     pub context_tabs: Vec<u32>,
     pub instructions: String,
     /// The follow-up that restarted a finished run.
@@ -512,6 +517,8 @@ pub(super) struct RunState {
     pub screen_scale: f64,
     /// Origin and size of the last desktop screenshot.
     pub screen_frame: crate::automation::desktop::ScreenFrame,
+    /// Tab and image width returned by `look` for the next model turn.
+    pub pending_look: Option<(u32, u32)>,
     /// Controls from the latest `read_screen`.
     pub screen_controls: Vec<crate::automation::desktop_a11y::DesktopControl>,
     /// HWND id of the window the last desktop read or window shot used.
@@ -558,6 +565,7 @@ impl RunState {
             transcript: Vec::new(),
             flow_steps: Vec::new(),
             opened: Vec::new(),
+            spawned_tabs: Vec::new(),
             context_tabs: Vec::new(),
             instructions: String::new(),
             follow_up: None,
@@ -565,6 +573,7 @@ impl RunState {
             desktop_ok: false,
             screen_scale: 1.0,
             screen_frame: crate::automation::desktop::ScreenFrame::default(),
+            pending_look: None,
             screen_controls: Vec::new(),
             active_window: String::new(),
             nav_domain: String::new(),
@@ -650,6 +659,8 @@ fn listed(state: &RunState, full: bool) -> AgentRun {
     };
     run.step_count = state.run.steps.len() as u32;
     run.flow_steps = state.flow_steps.len() as u32;
+    run.opened_tab_ids.clone_from(&state.opened);
+    run.opened_tab_ids.extend_from_slice(&state.spawned_tabs);
     run
 }
 
@@ -799,7 +810,17 @@ pub fn start_with(
         .iter()
         .copied()
         .filter(|id| {
-            *id != tab && tabs::tab_info(app, *id).is_some_and(|other| other.window == info.window)
+            *id != tab
+                && tabs::tab_info(app, *id).is_some_and(|other| {
+                    other.window == info.window
+                        || (!other.ephemeral
+                            && !other.automated
+                            && is_site_tab(&other.url)
+                            && !matches!(
+                                policy::page(&current.automation, &other.url),
+                                policy::Verdict::Block(_)
+                            ))
+                })
         })
         .take(6)
         .collect();
@@ -1020,7 +1041,7 @@ pub fn session(app: &AppHandle, tab: u32, client: &str) -> Result<u32, String> {
         if stopped {
             with_run(id, |state| state.reject_next = false);
             finish(app, id, "stopped", "Stopped by the user.");
-            return Err("The user stopped this MCP session in the agent panel. Call again to start a new one.".into());
+            return Err("The user stopped this MCP session in the Agent tab. Call again to start a new one.".into());
         }
         if current != tab && tab != 0 {
             switch_to(app, id, current, tab);
@@ -1077,12 +1098,12 @@ pub fn session_step(app: &AppHandle, id: u32, ok: bool, text: &str, detail: &str
     emit(app);
 }
 
-/// Applies a policy verdict to an MCP action, asking the user in the agent panel when needed.
+/// Applies a policy verdict to an MCP action, asking the user in the Agent tab when needed.
 pub fn session_gate(app: &AppHandle, id: u32, verdict: Verdict) -> Result<(), String> {
     if let Verdict::Ask { .. } = &verdict {
         let window = with_run(id, |state| state.run.window.clone()).unwrap_or_default();
         if !window.is_empty() {
-            let _ = crate::automation::panel::toggle(app, &window, Some(true));
+            let _ = crate::tabs::open_agent_tab(app, &window, Some(id));
         }
     }
     gate(app, id, verdict)
@@ -2104,15 +2125,25 @@ pub(super) fn site_allowed(id: u32, url: &str) -> Result<(), String> {
     .unwrap_or(Ok(()))
 }
 
-/// Whether run `id` may use `tab`. An empty `allowed_tabs` list allows every tab. The run's
-/// current tab and tabs it opened itself are always allowed.
-pub(super) fn tab_allowed(id: u32, tab: u32) -> bool {
+fn is_site_tab(url: &str) -> bool {
+    url.starts_with("https:") || url.starts_with("http:") || url.starts_with("file:")
+}
+
+// "All tabs" stays scoped to the run's window. Only explicitly checked tabs may
+// cross the window boundary. A mention alone supplies context, not tool access.
+fn tab_in_scope(same_window: bool, allowed: &[u32], tab: u32) -> bool {
+    (same_window && allowed.is_empty()) || allowed.contains(&tab)
+}
+
+pub(super) fn tab_allowed(id: u32, info: &tabs::TabInfo) -> bool {
     with_run(id, |state| {
-        let allowed = &state.run.access.allowed_tabs;
-        allowed.is_empty()
-            || allowed.contains(&tab)
-            || state.run.tab_id == tab
-            || state.opened.contains(&tab)
+        let same = state.run.window == info.window;
+        if !same && (!state.run.access.tabs || info.ephemeral || !is_site_tab(&info.url)) {
+            return false;
+        }
+        state.run.tab_id == info.id
+            || state.opened.contains(&info.id)
+            || tab_in_scope(same, &state.run.access.allowed_tabs, info.id)
     })
     .unwrap_or(false)
 }
@@ -2186,6 +2217,7 @@ pub fn tab_closed(app: &AppHandle, tab: u32) {
     let mut agents = lock();
     for state in &mut agents.runs {
         state.opened.retain(|opened| *opened != tab);
+        state.spawned_tabs.retain(|opened| *opened != tab);
     }
 }
 
@@ -3075,6 +3107,13 @@ pub(super) fn set_page_result(
 ) {
     with_run(id, |state| {
         state.run.download = download;
+        if let Some(notice) = &opened
+            && notice.kind == "tab"
+            && notice.tab_id != 0
+            && !state.spawned_tabs.contains(&notice.tab_id)
+        {
+            state.spawned_tabs.push(notice.tab_id);
+        }
         state.run.opened_tab = opened;
     });
     emit(app);
@@ -3745,6 +3784,22 @@ mod tests {
     }
 
     #[test]
+    fn inspector_tabs_are_live_and_do_not_grant_ownership() {
+        let mut state = RunState::new(AgentRun::default());
+        state.opened.push(7);
+        state.spawned_tabs.push(8);
+        for full in [false, true] {
+            let listed = listed(&state, full);
+            let wire = serde_json::to_value(&listed).unwrap();
+            assert_eq!(wire["openedTabIds"], json!([7, 8]));
+            let restored: AgentRun = serde_json::from_value(wire).unwrap();
+            assert!(restored.opened_tab_ids.is_empty());
+        }
+        assert_eq!(state.opened, vec![7]);
+        assert!(state.run.opened_tab_ids.is_empty());
+    }
+
+    #[test]
     fn follow_up_keeps_a_result_the_chat_does_not_already_show() {
         let mut run = run_with(&[("think", "Looking at the page.")]);
         keep_result_visible(&mut run, "Paris is the capital.", false, 8_000);
@@ -3783,6 +3838,16 @@ mod tests {
         keep_result_visible(&mut run, "The page never loaded.", true, 8_000);
         assert_eq!(run.steps[0].kind, "think");
         assert_eq!(run.steps[0].text, "The page never loaded.");
+    }
+
+    #[test]
+    fn other_windows_require_explicit_tab_access() {
+        assert!(super::tab_in_scope(true, &[], 42));
+        assert!(!super::tab_in_scope(false, &[], 42));
+        assert!(!super::tab_in_scope(false, &[7], 42));
+        assert!(!super::tab_in_scope(true, &[7], 42));
+        assert!(super::tab_in_scope(false, &[42], 42));
+        assert!(!super::is_site_tab("ce://agent"));
     }
 
     #[test]

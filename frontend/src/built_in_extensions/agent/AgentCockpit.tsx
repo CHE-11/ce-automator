@@ -1,12 +1,14 @@
-import { ListRestart, RefreshCw, SkipForward, ShieldCheck } from "lucide-react";
+import { ListRestart, RefreshCw, RotateCcw, ShieldCheck, SkipForward, Workflow } from "lucide-react";
 import { Button } from "@/components/Button";
 
 type Action = "retry" | "skip" | "replan" | "verify";
 
 type Props = {
   id: string;
-  disabled?: boolean;
-  onAction: (action: Action) => void;
+  continuesRun: boolean;
+  onAction?: (action: Action) => void;
+  onPromote?: () => void;
+  onRerun?: () => void;
 };
 
 const ACTIONS: { value: Action; label: string; Icon: typeof RefreshCw; title: string }[] = [
@@ -16,19 +18,28 @@ const ACTIONS: { value: Action; label: string; Icon: typeof RefreshCw; title: st
   { value: "verify", label: "Verify", Icon: ShieldCheck, title: "Check that the last action succeeded" },
 ];
 
-/** Recovery controls for a run that hit trouble or needs a checkpoint. */
-export function AgentCockpit({ id, disabled, onAction }: Props) {
+export function AgentCockpit({ id, continuesRun, onAction, onPromote, onRerun }: Props) {
   return (
-    <div id={id} className="flex flex-wrap gap-1.5 rounded-lg bg-zinc-900/70 p-2 ring-1 ring-zinc-800">
-      <span id={`${id}-label`} className="w-full px-0.5 text-[10px] font-medium uppercase tracking-wide text-zinc-500">
-        Cockpit
-      </span>
-      {ACTIONS.map(({ value, label, Icon, title }) => (
-        <Button id={`${id}-${value}`} key={value} size="xs" variant="outline" disabled={disabled} title={title} onClick={() => onAction(value)}>
+    <div id={id} className="flex flex-wrap gap-1.5">
+      {onAction && continuesRun && (
+        <p id={`${id}-resume`} className="w-full text-[11px] text-zinc-400">Retry, Skip, Replan and Verify resume this task.</p>
+      )}
+      {onAction && ACTIONS.map(({ value, label, Icon, title }) => (
+        <Button id={`${id}-${value}`} key={value} size="xs" variant="outline" title={title} onClick={() => onAction(value)}>
           <Icon id={`${id}-${value}-icon`} className="size-3" aria-hidden />
           {label}
         </Button>
       ))}
+      {onPromote && (
+        <Button id={`${id}-promote`} size="xs" variant="outline" title="Promote run to reusable playbook" onClick={onPromote}>
+          <Workflow id={`${id}-promote-icon`} className="size-3" aria-hidden />
+          Promote…
+        </Button>
+      )}
+      <Button id={`${id}-rerun`} size="xs" variant="outline" disabled={!onRerun} onClick={onRerun}>
+        <RotateCcw id={`${id}-rerun-icon`} className="size-3" aria-hidden />
+        Re-run
+      </Button>
     </div>
   );
 }

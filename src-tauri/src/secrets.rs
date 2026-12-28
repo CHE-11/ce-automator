@@ -39,7 +39,14 @@ struct SecretSlot {
 }
 
 pub fn status(app: &AppHandle, provider: &str) -> AiKeyStatus {
-    let provider = clean_provider(provider);
+    let Ok(provider) = clean_provider(provider) else {
+        return AiKeyStatus {
+            has_key: false,
+            hint: String::new(),
+            from_env: false,
+            unreadable: false,
+        };
+    };
     match read_plain(app, &provider) {
         Ok(Some(plain)) => AiKeyStatus {
             has_key: true,
@@ -63,7 +70,18 @@ pub fn status(app: &AppHandle, provider: &str) -> AiKeyStatus {
 }
 
 pub fn store_key(app: &AppHandle, provider: &str, key: &str) -> Result<(), String> {
-    let provider = clean_provider(provider);
+    store_slot(app, clean_provider(provider)?, key)
+}
+
+/// Preserve retired credentials under their original names, outside active provider lookup.
+pub fn store_legacy_key(app: &AppHandle, provider: &str, key: &str) -> Result<(), String> {
+    match provider {
+        "openai" | "claude" | "custom" => store_slot(app, provider.into(), key),
+        _ => store_key(app, provider, key),
+    }
+}
+
+fn store_slot(app: &AppHandle, provider: String, key: &str) -> Result<(), String> {
     let key = key.trim();
     if key.is_empty() {
         return Err("Enter a key first.".into());
@@ -84,7 +102,7 @@ pub fn store_key(app: &AppHandle, provider: &str, key: &str) -> Result<(), Strin
 }
 
 pub fn clear_key(app: &AppHandle, provider: &str) -> Result<(), String> {
-    let provider = clean_provider(provider);
+    let provider = clean_provider(provider)?;
     files::update_json(&secret_path(app), |file: &mut SecretFile| {
         file.keys.retain(|slot| slot.provider != provider);
     })
@@ -93,7 +111,7 @@ pub fn clear_key(app: &AppHandle, provider: &str) -> Result<(), String> {
 /// Saved key, or the provider's environment variable when nothing is saved.
 /// The value is for the request only. Callers must not log it or return it.
 pub fn resolve(app: &AppHandle, provider: &str) -> Result<Option<String>, String> {
-    let provider = clean_provider(provider);
+    let provider = clean_provider(provider)?;
     match read_plain(app, &provider) {
         Ok(Some(key)) => Ok(Some(key)),
         Ok(None) => Ok(env_key(&provider)),
@@ -103,8 +121,7 @@ pub fn resolve(app: &AppHandle, provider: &str) -> Result<Option<String>, String
 
 pub fn env_key(provider: &str) -> Option<String> {
     let names: &[&str] = match provider {
-        "openai" => &["OPENAI_API_KEY"],
-        "claude" => &["ANTHROPIC_API_KEY", "CLAUDE_API_KEY"],
+        "vercel" => &["AI_GATEWAY_API_KEY"],
         _ => return None,
     };
     names.iter().find_map(|name| {
@@ -115,10 +132,12 @@ pub fn env_key(provider: &str) -> Option<String> {
     })
 }
 
-fn clean_provider(provider: &str) -> String {
-    match provider.trim() {
-        "openai" | "claude" | "custom" | "local" => provider.trim().to_string(),
-        _ => "local".into(),
+fn clean_provider(provider: &str) -> Result<String, String> {
+    let provider = provider.trim();
+    if crate::settings::AI_PROVIDER_IDS.contains(&provider) {
+        Ok(provider.to_string())
+    } else {
+        Err("Unsupported AI provider.".into())
     }
 }
 

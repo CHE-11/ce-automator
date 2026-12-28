@@ -2,6 +2,8 @@
 
 pub(crate) mod browser;
 pub mod data;
+mod download;
+pub mod recipes;
 mod desktop;
 mod meta;
 mod tabs;
@@ -13,7 +15,7 @@ use crate::ai::{ToolCall, ToolSpec};
 use crate::automation::driver;
 use crate::automation::flows::{FlowStep, FlowTarget};
 use crate::automation::policy::{self, Verdict};
-use crate::automation::{audit, clip};
+use crate::automation::{audit_with_image, clip};
 use crate::settings::AutomationSettings;
 
 use super::runs::{
@@ -36,7 +38,7 @@ pub struct Tool {
     pub kind: Kind,
     /// Refused on pages automation may not act on, such as the browser's own.
     pub on_page: bool,
-    pub run: fn(&mut Ctx, &Value) -> Result<Done, String>,
+    pub run: Box<dyn Fn(&mut Ctx, &Value) -> Result<Done, String> + Send + Sync>,
 }
 
 pub struct Ctx<'a> {
@@ -108,13 +110,13 @@ fn tool(
 ) -> Tool {
     Tool {
         spec: ToolSpec {
-            name,
-            description,
+            name: name.into(),
+            description: description.into(),
             parameters,
         },
         kind,
         on_page,
-        run,
+        run: Box::new(run),
     }
 }
 
@@ -128,7 +130,7 @@ pub fn all(auto: &AutomationSettings, helper: bool, access: &AgentAccess) -> Vec
     if auto.desktop_control && !helper {
         tools.extend(desktop::tools());
     }
-    tools.retain(|tool| permitted(tool.spec.name, access));
+    tools.retain(|tool| permitted(&tool.spec.name, access));
     tools
 }
 
@@ -191,7 +193,7 @@ fn permitted(name: &str, access: &AgentAccess) -> bool {
         "open_tab" | "switch_tab" | "list_tabs" | "read_tab" | "close_tab" => access.tabs,
         "search_history" | "bookmark_find" | "bookmark_add" | "list_downloads"
         | "list_flows" | "run_flow" => access.browser_data,
-        "save_file" | "upload" => access.files,
+        "download_file" | "save_file" | "upload" => access.files,
         "copy_to_clipboard" => access.clipboard,
         "remember" | "recall" | "forget" => access.memory,
         "delegate" | "wait_agents" => access.helpers && access.tabs,
@@ -227,12 +229,13 @@ mod tests {
             ..AgentAccess::default()
         };
         let tools = all(&everything, false, &open);
-        let mut names: Vec<&str> = tools.iter().map(|tool| tool.spec.name).collect();
+        let mut names: Vec<&str> = tools.iter().map(|tool| tool.spec.name.as_str()).collect();
         let count = names.len();
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), count);
         assert!(names.contains(&"run_script"));
+        assert!(names.contains(&"download_file"));
         assert!(names.contains(&"delegate"));
         let helper = all(&AutomationSettings::default(), true, &open);
         assert!(!helper.iter().any(|tool| tool.spec.name == "delegate"));
@@ -255,6 +258,7 @@ mod tests {
         let narrow = all(&everything, false, &narrow);
         for name in [
             "open_tab",
+            "download_file",
             "save_file",
             "upload",
             "crawl",
@@ -341,7 +345,7 @@ mod tests {
             ..AgentAccess::default()
         };
         let ro_tools = all(&desktop, false, &ro_access);
-        let ro_names: Vec<&str> = ro_tools.iter().map(|tool| tool.spec.name).collect();
+        let ro_names: Vec<&str> = ro_tools.iter().map(|tool| tool.spec.name.as_str()).collect();
         for allowed in [
             "read_text",
             "read_markdown",
@@ -393,6 +397,7 @@ mod tests {
             "close_tab",
             "run_flow",
             "bookmark_add",
+            "download_file",
             "save_file",
             "copy_to_clipboard",
             "notify",
@@ -420,9 +425,10 @@ mod tests {
             tabs: false,
             ..AgentAccess::default()
         };
-        let ro_no_nav_names: Vec<&str> = all(&desktop, false, &ro_no_nav)
+        let ro_no_nav_tools = all(&desktop, false, &ro_no_nav);
+        let ro_no_nav_names: Vec<&str> = ro_no_nav_tools
             .iter()
-            .map(|tool| tool.spec.name)
+            .map(|tool| tool.spec.name.as_str())
             .collect();
         assert!(!ro_no_nav_names.contains(&"navigate"));
         assert!(!ro_no_nav_names.contains(&"crawl"));
@@ -626,7 +632,11 @@ pub fn execute(
                     runs::set_last_artifact(id, artifact);
                     runs::emit(app);
                 }
-                audit(app, "agent", tab, name, &label);
+                let image = ctx.image.as_deref().filter(|_| {
+                    matches!(name, "look" | "look_screen")
+                        && with_run(id, |state| !state.ephemeral_tab).unwrap_or(false)
+                });
+                audit_with_image(app, "agent", tab, name, &label, image);
             }
             if page {
                 runs::set_page_result(app, id, ctx.download.take(), ctx.opened.take());

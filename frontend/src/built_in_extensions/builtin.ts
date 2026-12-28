@@ -1,5 +1,4 @@
 import {
-  Bot,
   CircleDot,
   Cookie,
   Eraser,
@@ -83,12 +82,6 @@ export const BUILTIN_TOOLS: BuiltinTool[] = [
     name: "Console",
     description: "Run JavaScript in this page and watch its console.",
     icon: Terminal,
-  },
-  {
-    id: "agent",
-    name: "Agent",
-    description: "Let AI do a task in the current tab with real clicks and typing.",
-    icon: Bot,
   },
   {
     id: "automations",

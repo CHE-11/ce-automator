@@ -1,3 +1,5 @@
+import { AI_PROVIDERS } from "@/lib/ai/ai-providers";
+import type { AiProviderId as Provider } from "@type/browser";
 import { useEffect, useMemo, useState } from "react";
 import { Columns2, Crown, Lock, Plus, Rocket, Square, Trash2, X } from "lucide-react";
 import type { AgentRun, ArenaEntry, TabInfo } from "@type/browser";
@@ -23,7 +25,6 @@ type Props = {
 };
 
 type ArenaMode = "models" | "tabs";
-type Provider = "openai" | "claude" | "local" | "custom";
 
 type Lane = {
   key: number;
@@ -33,12 +34,6 @@ type Lane = {
   tabId: number | null;
 };
 
-const PROVIDERS: { value: Provider; label: string }[] = [
-  { value: "local", label: "Local" },
-  { value: "openai", label: "OpenAI" },
-  { value: "claude", label: "Claude" },
-  { value: "custom", label: "Custom" },
-];
 
 const MAX_LANES = 3;
 const MAX_ARENAS = 6;
@@ -284,8 +279,8 @@ export function AgentArenaView({ id = "agent-arena", runs, tabs, activeTabId, in
                     aria-label="Provider"
                     onChange={(event) => updateLane(lane.key, { provider: event.target.value as Provider, model: "" })}
                   >
-                    {PROVIDERS.map((provider) => (
-                      <option key={provider.value} value={provider.value}>
+                    {AI_PROVIDERS.map((provider) => (
+                      <option id={`${id}-lane-cfg-${index}-${provider.id}`} key={provider.id} value={provider.id}>
                         {provider.label}
                       </option>
                     ))}
@@ -327,9 +322,9 @@ export function AgentArenaView({ id = "agent-arena", runs, tabs, activeTabId, in
               </IconButton>
             </div>
           ))}
-          {PROVIDERS.map((provider) => (
-            <datalist key={provider.value} id={`${id}-models-${provider.value}`}>
-              {(models[provider.value] ?? []).map((model) => (
+          {AI_PROVIDERS.map((provider) => (
+            <datalist id={`${id}-models-${provider.id}`} key={provider.id}>
+              {(models[provider.id] ?? []).map((model) => (
                 <option key={model} value={model} />
               ))}
             </datalist>

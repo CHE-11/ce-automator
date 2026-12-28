@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  Brain,
   Database,
   Download,
   ExternalLink,
@@ -38,11 +37,10 @@ import { cn } from "@/lib/cn";
 import { focusRing } from "@/lib/focus-ring";
 import { AgentError } from "./AgentError";
 import { AgentEvalPanel } from "./AgentEvalPanel";
-import { AgentMemoryView } from "./AgentMemoryView";
 import { AgentTeachPanel, type TeachScope } from "./AgentTeachPanel";
 import { inputClassName } from "./agent-styles";
 
-type StudioTab = "teach" | "skills" | "dataset" | "eval";
+type StudioTab = "teach" | "dataset" | "eval";
 type SftFormat = "openai_chat" | "anthropic_messages" | "unsloth_sharegpt";
 
 const BASE_MODEL_PRESETS = [
@@ -63,9 +61,6 @@ const REASON_TONES: Record<string, string> = {
 
 type Props = {
   id?: string;
-  memoryEnabled: boolean;
-  activeUrl: string;
-  draftGoal: string;
   /** Run on show in the chat, used by the Eval Harness to promote it to a case. */
   currentRunId?: number | null;
   onSelectRun?: (id: number) => void;
@@ -92,12 +87,9 @@ function reasonTone(reason: string) {
   return REASON_TONES[reason.toLowerCase()] ?? "bg-zinc-800 text-zinc-300 ring-zinc-700";
 }
 
-/** Training Studio: Skills & Prompt memory manager + Dataset & DPO export studio. */
+/** Teach by demonstration, manage datasets, and evaluate runs. */
 export function AgentTrainingStudio({
   id = "agent-training-studio",
-  memoryEnabled,
-  activeUrl,
-  draftGoal,
   currentRunId = null,
   onSelectRun,
   onNotice,
@@ -110,7 +102,7 @@ export function AgentTrainingStudio({
   onStopTeach,
   onCancelTeach,
 }: Props) {
-  const [tab, setTab] = useState<StudioTab>("skills");
+  const [tab, setTab] = useState<StudioTab>("teach");
 
   useEffect(() => {
     if (teachRequest > 0) {
@@ -291,21 +283,6 @@ export function AgentTrainingStudio({
               ) : null}
             </button>
             <button
-              id={`${id}-tab-skills`}
-              type="button"
-              role="tab"
-              aria-selected={tab === "skills"}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors",
-                focusRing,
-                tab === "skills" ? "bg-zinc-800 text-sky-300" : "text-zinc-400 hover:text-zinc-200",
-              )}
-              onClick={() => setTab("skills")}
-            >
-              <Brain className="size-3.5" aria-hidden />
-              Skills &amp; Prompt
-            </button>
-            <button
               id={`${id}-tab-dataset`}
               type="button"
               role="tab"
@@ -366,13 +343,6 @@ export function AgentTrainingStudio({
             onCancel={onCancelTeach}
           />
         </div>
-      ) : tab === "skills" ? (
-        <AgentMemoryView
-          enabled={memoryEnabled}
-          activeUrl={activeUrl}
-          draftGoal={draftGoal}
-          onClose={onClose}
-        />
       ) : tab === "eval" ? (
         <AgentEvalPanel currentRunId={currentRunId} onSelectRun={onSelectRun} onNotice={onNotice} />
       ) : (

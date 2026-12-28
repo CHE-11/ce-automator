@@ -1,3 +1,4 @@
+import { AI_PROVIDERS } from "@/lib/ai/ai-providers";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, FlaskConical, ListPlus, Play, Plus, Square, Trash2, X } from "lucide-react";
 import type { AssertionSpec, EvalCase, EvalCellResult, EvalRun, EvalSuite, ModelTarget } from "@type/browser";
@@ -20,7 +21,6 @@ import { formatCost } from "@/lib/use-model-prices";
 import { AgentError } from "./AgentError";
 import { formatElapsed, formatTokens, inputClassName } from "./agent-styles";
 
-const PROVIDERS = ["local", "openai", "claude", "custom"] as const;
 type CheckKind = "none" | "textPresent" | "urlMatch" | "textAbsent";
 
 type Props = {
@@ -619,9 +619,9 @@ export function AgentEvalPanel({ id = "agent-eval", currentRunId = null, onSelec
                   value={provider}
                   onChange={(event) => setProvider(event.target.value)}
                 >
-                  {PROVIDERS.map((entry) => (
-                    <option key={entry} value={entry}>
-                      {entry}
+                  {AI_PROVIDERS.map((entry) => (
+                    <option id={`${id}-target-${entry.id}`} key={entry.id} value={entry.id}>
+                      {entry.label}
                     </option>
                   ))}
                 </select>

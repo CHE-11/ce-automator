@@ -1,4 +1,5 @@
 [
+  "agent_audit_image",
   "set_ai_key", "clear_ai_key", "ai_key_status",
   "set_automation_secret", "clear_automation_secret",
   "desk_drive_debug", "desk_drive_credentials", "save_desk_drive_key", "remove_desk_drive_key",

@@ -423,7 +423,6 @@ impl DevtoolsState {
 pub enum SidePanel {
     #[allow(dead_code)]
     None,
-    Agent,
     Automations,
     Scripting,
     Console,
@@ -445,7 +444,6 @@ pub const PANEL_PAGE_MIN: f64 = 320.0;
 impl SidePanel {
     pub fn dock_id(self) -> &'static str {
         match self {
-            Self::Agent => AGENT_PANEL_ID,
             Self::Automations => AUTOMATIONS_PANEL_ID,
             Self::Scripting => SCRIPTING_PANEL_ID,
             Self::Console => CONSOLE_PANEL_ID,
@@ -455,7 +453,6 @@ impl SidePanel {
 
     pub fn title(self) -> &'static str {
         match self {
-            Self::Agent => "Agent",
             Self::Automations => "Automations",
             Self::Scripting => "Scripting",
             Self::Console => "Console",
@@ -1448,6 +1445,21 @@ pub fn create_tab(
     index: Option<usize>,
 ) -> Result<u32, String> {
     create_tab_on(app, &focused_window(app), url, background, index)
+}
+
+/// Reuse this window's Agent tab, or the specific run tab for an approval.
+pub fn open_agent_tab(app: &AppHandle, window: &str, run: Option<u32>) -> Result<(), String> {
+    let url = run.map_or_else(|| "ce://agent".to_string(), |id| format!("ce://agent?run={id}"));
+    let existing = with_state(app, |state| {
+        state.tabs.iter().find(|tab| {
+            !tab.shelf && tab.info.window == window
+                && (tab.info.url == url || (run.is_none() && tab.info.url.starts_with("ce://agent?")))
+        }).map(|tab| tab.info.id)
+    });
+    match existing {
+        Some(id) => activate(app, id),
+        None => create_tab_on(app, window, Some(url), false, None).map(|_| ()),
+    }
 }
 
 pub fn create_tab_on(

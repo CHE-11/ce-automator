@@ -16,6 +16,7 @@ import { Button } from "@/components/Button";
 import { IconButton } from "@/components/IconButton";
 import { grantMentionedPrograms, viewOnlyAccess, withDefaults, type AccessToggle } from "@/lib/agent-access";
 import { autonomyLabel } from "@/lib/agent-autonomy";
+import { agentSiteTabs } from "@/lib/agent-tabs";
 import { parseAgentInput, type ComposerMode } from "@/lib/agent-commands";
 import { fontStack, normalizeAgentFont } from "@/lib/appearance";
 import { modelLikelyAcceptsVision } from "@/lib/ai/model-label";
@@ -30,6 +31,7 @@ import {
   agentPickTarget,
   flowTestTarget,
   onAgentDemoChanged,
+  openInWindow,
   saveSettings,
 } from "@/lib/browser-client";
 import { cn } from "@/lib/cn";
@@ -60,11 +62,14 @@ import { AgentSwarmBoard } from "./AgentSwarmBoard";
 import { AgentTeachBanner } from "./AgentTeachBanner";
 import { AgentTrainingStudio } from "./AgentTrainingStudio";
 import { AgentMemoryView } from "./AgentMemoryView";
+import { AgentToolsView } from "./AgentToolsView";
 import { AgentChatPins } from "./AgentChatPins";
 import { AgentResult } from "./AgentResult";
 import { AgentRunList } from "./AgentRunList";
 import { type AgentTimelineFilter } from "./agent-timeline-filter";
 import { AgentTimeline } from "./AgentTimeline";
+import { AgentTimelineSearch } from "./AgentTimelineSearch";
+import { searchTimeline } from "@/lib/agent-timeline-search";
 import { formatTokens, STATUS_TEXT, STATUS_TONE } from "./agent-styles";
 
 const SIDEBAR_WIDTH_KEY = "ce-agent-page-sidebar-width";
@@ -217,7 +222,7 @@ export function AgentWorkspace({ layout = "panel", params }: Props) {
   useAppearanceState();
   const settings = useSettings();
   const tabs = useTabs();
-  const agent = useAgentRun();
+  const agent = useAgentRun(page);
   const { run, runs, activeTab } = agent;
   const active = isActiveRun(run);
   const stream = useAgentStream(active && run ? run.id : null);
@@ -228,6 +233,10 @@ export function AgentWorkspace({ layout = "panel", params }: Props) {
   }
   const [view, setView] = useState<AgentPanelView>("run");
   const [notice, setNotice] = useState<string | null>(null);
+  const openAgentWindow = () => {
+    void openInWindow(run ? `ce://agent?run=${run.id}` : "ce://agent")
+      .catch((reason: unknown) => setNotice(String(reason)));
+  };
   const [composerFocus, setComposerFocus] = useState(0);
   const [prefill, setPrefill] = useState<{ text: string; key: number } | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(() => readInspectorOpen(page));
@@ -235,6 +244,7 @@ export function AgentWorkspace({ layout = "panel", params }: Props) {
   const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth);
   const [inspectorWidth, setInspectorWidth] = useState(readInspectorWidth);
   const [timelineFilter, setTimelineFilter] = useState<AgentTimelineFilter>("all");
+  const [searchQuery, setSearchQuery] = useState("");
   const [foldAll, setFoldAll] = useState<{ open: boolean; key: number } | null>(null);
   const [playbookModal, setPlaybookModal] = useState<{ runId: number; stepIndices?: number[] } | null>(null);
   const [demo, setDemo] = useState<AgentDemoState | null>(null);
@@ -336,6 +346,7 @@ export function AgentWorkspace({ layout = "panel", params }: Props) {
 
   useEffect(() => {
     setTimelineFilter("all");
+    setSearchQuery("");
     setFoldAll(null);
   }, [run?.id]);
 
@@ -357,7 +368,7 @@ export function AgentWorkspace({ layout = "panel", params }: Props) {
 
   const selectRun = agent.select;
   useEffect(() => {
-    if (!page || deepLinkRun == null || appliedDeepLink.current === deepLinkRun) {
+    if (!page || !activeTab || deepLinkRun == null || appliedDeepLink.current === deepLinkRun) {
       return;
     }
     const id = Number(deepLinkRun);
@@ -371,7 +382,7 @@ export function AgentWorkspace({ layout = "panel", params }: Props) {
     selectRun(id);
     setView("run");
     scrollToRun.current = id;
-  }, [page, deepLinkRun, runs, selectRun]);
+  }, [page, activeTab, deepLinkRun, runs, selectRun]);
 
   useEffect(() => {
     if (composerFocus === 0) {
@@ -438,7 +449,7 @@ export function AgentWorkspace({ layout = "panel", params }: Props) {
   const mode: ComposerMode = !run ? "start" : active ? "reply" : run.source === "agent" ? "followup" : "start";
   const showRunAutonomy = !!run && active && run.source === "agent";
   const autonomy: AgentAutonomy = showRunAutonomy ? run.autonomy : agent.draft.autonomy;
-  const provider = settings?.aiProvider ?? "openai";
+  const provider = settings?.aiProvider ?? "local";
   const providerModel = settings?.aiProviders[provider]?.model ?? "";
   const savedModel = settings?.automation.agentModel ?? "";
   const selectedModel = (run?.model || agent.draft.model || savedModel || providerModel).trim();
@@ -488,14 +499,15 @@ export function AgentWorkspace({ layout = "panel", params }: Props) {
     ...(settings?.automation.maxParallelAgents === 0 ? { helpers: "Off in Settings, under Automation." } : {}),
   };
   const history = [...new Set(runs.filter((item) => item.source === "agent" && item.parent === null).map((item) => item.goal))].slice(0, 30);
-  const mentionTabs = tabs.windowTabs.filter((tab) => tab.id !== activeTab?.id && /^https?:/i.test(tab.url));
-  const pickTab =
-    activeTab && /^(https?:|file:)/i.test(activeTab.url)
-      ? activeTab
-      : tabs.windowTabs
-          .filter((tab) => /^(https?:|file:)/i.test(tab.url) && !tab.automated)
-          .sort((a, b) => b.lastActive - a.lastActive)[0] ?? activeTab;
-  const workingUrl = mode === "start" ? (activeTab?.url ?? "") : (tabs.windowTabs.find((tab) => tab.id === run?.tabId)?.url ?? activeTab?.url ?? "");
+  const siteTabs = agentSiteTabs(page ? tabs.allTabs : tabs.windowTabs, activeTab?.window ?? "main")
+    .filter((tab) => !siteBlocked(settings?.aiBlockedSites, tab.url) && !siteBlocked(settings?.automation.blockedSites, tab.url));
+  const mentionTabs = siteTabs.filter((tab) => tab.id !== activeTab?.id && !tab.automated);
+  const runTabInfo = run ? tabs.allTabs.find((tab) => tab.id === run.tabId) ?? null : null;
+  const selectedId = page && access.tabs ? explicitSiteTab([], access.allowedTabs, siteTabs)?.tabId : undefined;
+  const pickTab = page
+    ? siteTabs.find((tab) => tab.id === (mode === "start" ? selectedId : run?.tabId))
+    : siteTabs.find((tab) => tab.id === activeTab?.id) ?? [...mentionTabs].sort((a, b) => b.lastActive - a.lastActive)[0];
+  const workingUrl = mode === "start" ? (activeTab?.url ?? "") : (runTabInfo?.url ?? activeTab?.url ?? "");
   const aiBlocked = siteBlocked(settings?.aiBlockedSites, workingUrl);
 
   const triggerPrefill = (text: string) => {
@@ -553,7 +565,7 @@ export function AgentWorkspace({ layout = "panel", params }: Props) {
     if (!page) {
       return { contextTabs, tabId: undefined as number | undefined, conversation: false };
     }
-    const choice = explicitSiteTab(contextTabs, intent.allowedTabs, tabs.windowTabs);
+    const choice = explicitSiteTab(contextTabs, intent.tabs ? intent.allowedTabs : [], siteTabs);
     if (choice) {
       return { ...choice, conversation: false };
     }
@@ -775,11 +787,11 @@ export function AgentWorkspace({ layout = "panel", params }: Props) {
   const isFullWorkspaceView =
     view === "runs" ||
     view === "memory" ||
+    view === "tools" ||
     view === "training" ||
     view === "diff" ||
     view === "swarm" ||
     view === "arena";
-  const runTabInfo = run ? tabs.windowTabs.find((tab) => tab.id === run.tabId) ?? null : null;
   const livePhase = !run
     ? ""
     : run.approval
@@ -796,10 +808,11 @@ export function AgentWorkspace({ layout = "panel", params }: Props) {
     <div
       id={`${rootId}-telemetry`}
       className={cn(
-        "flex flex-wrap items-center justify-between gap-2 rounded-lg bg-zinc-900/70 px-2.5 py-1.5 text-[11px] ring-1 ring-zinc-800",
+        "flex flex-wrap items-center justify-between gap-2 text-[11px]",
+        !page && "rounded-lg bg-zinc-900/70 px-2.5 py-1.5 ring-1 ring-zinc-800",
       )}
     >
-      <div id={`${rootId}-telemetry-left`} className="flex min-w-0 items-center gap-2">
+      <div id={`${rootId}-telemetry-left`} className="flex min-w-0 flex-wrap items-center gap-2">
         <span
           id={`${rootId}-telemetry-dot`}
           className={cn("size-2 shrink-0 rounded-full", STATUS_TONE[run.status], active && run.status === "running" && "animate-pulse")}
@@ -820,7 +833,7 @@ export function AgentWorkspace({ layout = "panel", params }: Props) {
           </span>
         ) : null}
       </div>
-      <div id={`${rootId}-telemetry-right`} className="flex items-center gap-1.5">
+      <div id={`${rootId}-telemetry-right`} className="flex min-w-0 flex-wrap items-center gap-1.5">
         {runTabInfo ? (
           <button
             id={`${rootId}-telemetry-tab`}
@@ -830,7 +843,7 @@ export function AgentWorkspace({ layout = "panel", params }: Props) {
             onClick={() => agent.showTab(run.tabId)}
           >
             <Eye id={`${rootId}-telemetry-tab-icon`} className="size-2.5 shrink-0 text-sky-400" aria-hidden />
-            <span className="truncate">{runTabInfo.title || `Tab ${run.tabId}`}</span>
+            <span id={`${rootId}-telemetry-tab-title`} className="truncate">{runTabInfo.title || `Tab ${run.tabId}`}</span>
           </button>
         ) : null}
         <button
@@ -851,19 +864,43 @@ export function AgentWorkspace({ layout = "panel", params }: Props) {
     </div>
   ) : null;
 
+  const steps = run ? chatSteps(run) : [];
+  const canRecover = run && (active || run.status === "failed" || run.status === "stopped" || (page && run.source === "agent"));
+  const cockpit = run ? (
+    <AgentCockpit
+      id={`${rootId}-cockpit`}
+      continuesRun={!active}
+      onAction={canRecover ? (action) => agent.cockpit(run.id, action) : undefined}
+      onPromote={run.source === "agent" && steps.length ? () => setPlaybookModal({ runId: run.id }) : undefined}
+      onRerun={run.goal.trim() ? () => duplicateRun(run) : undefined}
+    />
+  ) : null;
+
+  const matchingEntries = searchTimeline(steps, timelineFilter, searchQuery);
   const chatBody = run ? (
       <div id={`${rootId}-run`} className={page ? "mx-auto flex w-full max-w-[968px] flex-col gap-3" : "flex flex-col gap-3"}>
         <AgentChatPins
           id={`${rootId}-pins`}
           run={run}
           page={page}
+          livePhase={page ? livePhase : undefined}
+          telemetry={page ? telemetryStrip : null}
+          cockpit={cockpit}
+          matchCount={matchingEntries?.length}
+          search={
+            <AgentTimelineSearch
+              id={`${rootId}-steps`}
+              query={searchQuery}
+              onQuery={setSearchQuery}
+            />
+          }
           filter={timelineFilter}
           onFilter={setTimelineFilter}
           onExpandAll={() => setFoldAll({ open: true, key: Date.now() })}
           onCollapseAll={() => setFoldAll({ open: false, key: Date.now() })}
           onPlanChange={run.source === "agent" ? (plan) => agent.updatePlan(run.id, plan) : undefined}
         />
-        {telemetryStrip}
+        {!page && telemetryStrip}
         <AgentGoalCard
           run={run}
           helpers={helpers}
@@ -871,9 +908,6 @@ export function AgentWorkspace({ layout = "panel", params }: Props) {
           onCompareFork={(sourceId, currentId) => openDiff(sourceId, currentId)}
           onOpenSwarm={() => setView("swarm")}
         />
-        {active || run.status === "failed" || run.status === "stopped" ? (
-          <AgentCockpit id={`${rootId}-cockpit`} onAction={(action) => agent.cockpit(run.id, action)} />
-        ) : null}
         {active ? (
           <AgentLiveView
             run={run}
@@ -892,18 +926,15 @@ export function AgentWorkspace({ layout = "panel", params }: Props) {
         <AgentTimeline
           id={`${rootId}-steps`}
           run={run}
-          steps={chatSteps(run)}
+          steps={steps}
+          searchQuery={searchQuery}
+          matchingEntries={matchingEntries}
           filter={timelineFilter}
           foldAll={foldAll}
           streaming={active ? stream : null}
           onCockpit={(action) => agent.cockpit(run.id, action)}
           onSaveFlow={() => agent.saveFlow(run.id)}
           onNotice={setNotice}
-          onFilter={setTimelineFilter}
-          onRerun={(goal) => {
-            agent.newTask();
-            triggerPrefill(goal);
-          }}
           onRateStep={
             run.source === "agent"
               ? (index, rating, note, saveCorrection) => {
@@ -916,7 +947,6 @@ export function AgentWorkspace({ layout = "panel", params }: Props) {
                 }
               : undefined
           }
-          onToggleGold={run.source === "agent" ? (gold) => agent.setRunGold(run.id, gold) : undefined}
           onForkStep={
             run.source === "agent"
               ? (index, forkOpts) => {
@@ -932,7 +962,6 @@ export function AgentWorkspace({ layout = "panel", params }: Props) {
                 }
               : undefined
           }
-          onOpenTraining={() => setView("training")}
           onPromotePlaybook={
             run.source === "agent"
               ? (stepIndices) => {
@@ -1048,20 +1077,11 @@ export function AgentWorkspace({ layout = "panel", params }: Props) {
           access={access}
           canMentionPrograms={!!settings?.automation.desktopControl && access.desktop}
           activeTabId={pickTab?.id ?? null}
-          onPickTarget={
-            pickTab
-              ? (targetMode) => agentPickTarget(pickTab.id, targetMode)
-              : undefined
-          }
-          onFlashTarget={
-            pickTab
-              ? (target) => {
-                  if (target.target) {
-                    void flowTestTarget(pickTab.id, target.target);
-                  }
-                }
-              : undefined
-          }
+          pickMentionedTab={page && mode === "start"}
+          onPickTarget={agentPickTarget}
+          onFlashTarget={(tabId, target) => {
+            if (target.target) void flowTestTarget(tabId, target.target);
+          }}
           onOpenPrompt={triggerPrefill}
           onOpenArena={(draftText) => {
             setArenaPrompt(draftText);
@@ -1077,6 +1097,7 @@ export function AgentWorkspace({ layout = "panel", params }: Props) {
         <div id={`${rootId}-composer-controls`} className="grid grid-cols-[auto_1fr_auto] items-center gap-2">
           <AgentPermissionsMenu
             id="agent-panel-chat-settings"
+            siteTabs={siteTabs}
             access={agent.draft.mode === "ask" ? agent.draft.access : access}
             onAccess={changeAccess}
             autonomy={autonomy}
@@ -1147,6 +1168,7 @@ export function AgentWorkspace({ layout = "panel", params }: Props) {
           value={run?.model || agent.draft.model || savedModel}
           fallback={providerModel}
           provider={provider}
+          disabledModels={settings?.disabledGatewayModels}
           thinking={thinking}
           onChange={(model) => {
             const current = settingsRef.current;
@@ -1245,7 +1267,7 @@ export function AgentWorkspace({ layout = "panel", params }: Props) {
         <aside id={`${rootId}-sidebar`} style={{ width: sidebarWidth }} className="flex max-w-[50%] shrink-0 flex-col border-r border-zinc-800 bg-zinc-950">
           <AgentRunList
             runs={runs}
-            tabs={tabs.windowTabs}
+            tabs={tabs.allTabs}
             selectedId={run?.id ?? null}
             onSelect={openRun}
             onDelete={agent.deleteRun}
@@ -1338,6 +1360,7 @@ export function AgentWorkspace({ layout = "panel", params }: Props) {
                 onToggleTasks={() => setSidebarOpen((open) => !open)}
                 onView={setView}
                 onOpenSettings={() => openAiSettings(tabs.windowTabs)}
+                onOpenWindow={openAgentWindow}
               />
               {demoBanner}
               <main id={`${rootId}-body`} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-4 pb-4 pt-0">
@@ -1350,13 +1373,12 @@ export function AgentWorkspace({ layout = "panel", params }: Props) {
                       onClose={() => setView("run")}
                     />
                   </div>
+                ) : view === "tools" ? (
+                  <AgentToolsView tabs={siteTabs} activeTabId={pickTab?.id ?? activeTab?.id} />
                 ) : view === "training" ? (
                   <div id={`${rootId}-training-wrap`} className="mx-auto h-full max-w-[968px]">
                     <AgentTrainingStudio
                       id={`${rootId}-training`}
-                      memoryEnabled={settings?.automation.agentMemory ?? true}
-                      activeUrl={workingUrl}
-                      draftGoal={run?.goal ?? ""}
                       currentRunId={run?.id ?? null}
                       onSelectRun={openRun}
                       onNotice={setNotice}
@@ -1411,7 +1433,7 @@ export function AgentWorkspace({ layout = "panel", params }: Props) {
                   <AgentRunList
                     listId={`${rootId}-history`}
                     runs={runs}
-                    tabs={tabs.windowTabs}
+                    tabs={tabs.allTabs}
                     selectedId={run?.id ?? null}
                     onSelect={openRun}
                     onDelete={agent.deleteRun}
@@ -1545,6 +1567,7 @@ export function AgentWorkspace({ layout = "panel", params }: Props) {
       onContextMenu={(event) => event.preventDefault()}
     >
       <AgentHeader
+        onOpenWindow={openAgentWindow}
         tabs={tabs.windowTabs}
         view={view}
         runCount={runs.length}
@@ -1580,12 +1603,11 @@ export function AgentWorkspace({ layout = "panel", params }: Props) {
           draftGoal={run?.goal ?? ""}
           onClose={() => setView("run")}
         />
+      ) : view === "tools" ? (
+        <AgentToolsView tabs={siteTabs} activeTabId={pickTab?.id ?? activeTab?.id} />
       ) : view === "training" ? (
         <AgentTrainingStudio
           id={`${rootId}-training`}
-          memoryEnabled={settings?.automation.agentMemory ?? true}
-          activeUrl={workingUrl}
-          draftGoal={run?.goal ?? ""}
           currentRunId={run?.id ?? null}
           onSelectRun={openRun}
           onNotice={setNotice}

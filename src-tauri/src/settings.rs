@@ -180,7 +180,7 @@ pub const STYLE_METRIC_KEYS: &[&str] = &[
     "commandPaletteTextSize",
     "commandPaletteHintSize",
 ];
-pub const AI_PROVIDER_IDS: &[&str] = &["openai", "claude", "custom", "local"];
+pub const AI_PROVIDER_IDS: &[&str] = &["vercel", "local"];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
@@ -206,6 +206,8 @@ impl Default for AiProviderSlot {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AiProviders {
+    pub vercel: AiProviderSlot,
+    // Retain retired slots for existing profiles. They cannot route requests.
     pub openai: AiProviderSlot,
     pub claude: AiProviderSlot,
     pub custom: AiProviderSlot,
@@ -215,16 +217,13 @@ pub struct AiProviders {
 impl Default for AiProviders {
     fn default() -> Self {
         Self {
-            openai: AiProviderSlot {
-                endpoint: crate::ai::OPENAI_ENDPOINT.into(),
-                model: "gpt-4o-mini".into(),
+            vercel: AiProviderSlot {
+                endpoint: crate::ai::GATEWAY_ENDPOINT.into(),
+                model: crate::ai::GATEWAY_MODEL.into(),
                 thinking: String::new(),
             },
-            claude: AiProviderSlot {
-                endpoint: crate::ai::CLAUDE_ENDPOINT.into(),
-                model: "claude-3-5-haiku-latest".into(),
-                thinking: String::new(),
-            },
+            openai: AiProviderSlot::default(),
+            claude: AiProviderSlot::default(),
             custom: AiProviderSlot::default(),
             local: AiProviderSlot {
                 endpoint: crate::ai::LOCAL_ENDPOINT.into(),
@@ -647,12 +646,13 @@ pub struct BrowserSettings {
     /// Site theme color or favicon along the top of pinned tabs. An older file omits this and gets the border.
     #[serde(default = "default_true")]
     pub pin_tab_border: bool,
-    /// Active AI provider: `openai`, `claude`, `custom`, or `local`.
+    /// Active AI provider: `vercel` or `local`.
     /// Empty means an older file has not been migrated yet.
     #[serde(default)]
     pub ai_provider: String,
     #[serde(default)]
     pub ai_providers: AiProviders,
+    pub disabled_gateway_models: Vec<String>,
     /// Older installs stored the endpoint here. Read once, then dropped.
     #[serde(default, alias = "assistantEndpoint", skip_serializing)]
     pub legacy_assistant_endpoint: Option<String>,
@@ -1340,6 +1340,7 @@ impl Default for BrowserSettings {
             pin_tab_border: true,
             ai_provider: "local".into(),
             ai_providers: AiProviders::default(),
+            disabled_gateway_models: Vec::new(),
             legacy_assistant_endpoint: None,
             legacy_assistant_model: None,
             legacy_assistant_key: None,
@@ -1801,6 +1802,19 @@ impl BrowserSettings {
     }
 
     /// An older file stored one endpoint. A localhost address becomes Local; anything else becomes Custom.
+    fn take_legacy_ai_key(&mut self) -> Option<(String, String)> {
+        let key = self.legacy_assistant_key.take()?.trim().to_string();
+        let provider = match self.ai_provider.trim() {
+            "" => match self.legacy_assistant_endpoint.as_deref().map(str::trim) {
+                None | Some("") => "local",
+                Some(url) if crate::ai::localhost_endpoint(url) => "local",
+                _ => "custom",
+            },
+            id => id,
+        };
+        (!key.is_empty()).then(|| (provider.to_string(), key))
+    }
+
     fn migrate_ai_provider(&mut self) {
         if self.ai_provider.trim().is_empty() {
             let endpoint = self.legacy_assistant_endpoint.clone().unwrap_or_default();
@@ -1828,18 +1842,14 @@ impl BrowserSettings {
         if !AI_PROVIDER_IDS.contains(&self.ai_provider.as_str()) {
             self.ai_provider = "local".into();
         }
-        if self.ai_providers.openai.endpoint.trim().is_empty() {
-            self.ai_providers.openai.endpoint = crate::ai::OPENAI_ENDPOINT.into();
+        let gateway = &mut self.ai_providers.vercel;
+        gateway.endpoint = crate::ai::GATEWAY_ENDPOINT.into();
+        gateway.model = gateway.model.trim().to_string();
+        if gateway.model.is_empty() {
+            gateway.model = crate::ai::GATEWAY_MODEL.into();
         }
-        if self.ai_providers.openai.model.trim().is_empty() {
-            self.ai_providers.openai.model = "gpt-4o-mini".into();
-        }
-        if self.ai_providers.claude.endpoint.trim().is_empty() {
-            self.ai_providers.claude.endpoint = crate::ai::CLAUDE_ENDPOINT.into();
-        }
-        if self.ai_providers.claude.model.trim().is_empty() {
-            self.ai_providers.claude.model = "claude-3-5-haiku-latest".into();
-        }
+        gateway.thinking = clean_thinking(&gateway.thinking);
+        self.disabled_gateway_models.retain(|id| !id.trim().eq_ignore_ascii_case(&gateway.model));
         if self.ai_providers.local.endpoint.trim().is_empty() {
             self.ai_providers.local.endpoint = crate::ai::LOCAL_ENDPOINT.into();
         }
@@ -1947,16 +1957,11 @@ pub fn init(app: &AppHandle) {
     }
     let path = paths::data_file(app, FILE);
     let mut loaded: BrowserSettings = crate::sync_conflicts::read_json(app, &path);
-    let legacy_key = loaded
-        .legacy_assistant_key
-        .take()
-        .map(|key| key.trim().to_string())
-        .filter(|key| !key.is_empty());
+    let legacy_key = loaded.take_legacy_ai_key();
     loaded = loaded.normalize();
     settle_dev_tools(&mut loaded, false, !tauri::is_dev());
-    if let Some(key) = legacy_key {
-        let provider = loaded.ai_provider.clone();
-        if crate::secrets::store_key(app, &provider, &key).is_ok() {
+    if let Some((provider, key)) = legacy_key {
+        if crate::secrets::store_legacy_key(app, &provider, &key).is_ok() {
             let _ = crate::files::write_json(&path, &loaded);
         }
     }
@@ -2255,15 +2260,10 @@ fn read_style_source(
 pub fn reload(app: &AppHandle) {
     let path = paths::data_file(app, FILE);
     let mut loaded: BrowserSettings = crate::sync_conflicts::read_json(app, &path);
-    let legacy_key = loaded
-        .legacy_assistant_key
-        .take()
-        .map(|key| key.trim().to_string())
-        .filter(|key| !key.is_empty());
+    let legacy_key = loaded.take_legacy_ai_key();
     loaded = loaded.normalize();
-    if let Some(key) = legacy_key {
-        let provider = loaded.ai_provider.clone();
-        if crate::secrets::store_key(app, &provider, &key).is_ok() {
+    if let Some((provider, key)) = legacy_key {
+        if crate::secrets::store_legacy_key(app, &provider, &key).is_ok() {
             let _ = crate::files::write_json(&path, &loaded);
         }
     }
@@ -2346,14 +2346,10 @@ pub fn store(
         return store_guest(app, settings);
     }
     let mut settings = settings;
-    let legacy_key = settings
-        .legacy_assistant_key
-        .take()
-        .map(|key| key.trim().to_string())
-        .filter(|key| !key.is_empty());
+    let legacy_key = settings.take_legacy_ai_key();
     let mut settings = settings.normalize();
-    if let Some(key) = legacy_key {
-        let _ = crate::secrets::store_key(app, &settings.ai_provider, &key);
+    if let Some((provider, key)) = legacy_key {
+        let _ = crate::secrets::store_legacy_key(app, &provider, &key);
     }
     settings.pinned_tabs = canonicalize_pins(app, &settings);
     if crate::profiles::active_id() != crate::profiles::DEFAULT_ID {
@@ -2760,11 +2756,11 @@ pub fn hotkey_blank(token: &str) -> bool {
 /// Lowest, highest, and default prompt size, in tokens.
 pub const AI_INPUT_TOKENS_MIN: u32 = 256;
 pub const AI_INPUT_TOKENS_MAX: u32 = 1_000_000;
-pub const AI_INPUT_TOKENS_DEFAULT: u32 = 32_768;
+pub const AI_INPUT_TOKENS_DEFAULT: u32 = 128_000;
 /// Lowest, highest, and default reply size, in tokens.
 pub const AI_OUTPUT_TOKENS_MIN: u32 = 64;
 pub const AI_OUTPUT_TOKENS_MAX: u32 = 128_000;
-pub const AI_OUTPUT_TOKENS_DEFAULT: u32 = 4_096;
+pub const AI_OUTPUT_TOKENS_DEFAULT: u32 = 16_384;
 
 fn default_ai_max_input_tokens() -> u32 {
     AI_INPUT_TOKENS_DEFAULT
@@ -3722,6 +3718,27 @@ mod tests {
     }
 
     #[test]
+    fn gateway_and_local_are_the_only_active_ai_providers() {
+        for old in ["openai", "claude", "custom"] {
+            let mut settings = super::BrowserSettings::default();
+            settings.ai_provider = old.into();
+            settings.legacy_assistant_key = Some("example".into());
+            assert_eq!(settings.take_legacy_ai_key().unwrap().0, old);
+            assert_eq!(settings.normalize().ai_provider, "local");
+        }
+        let loaded: super::BrowserSettings = serde_json::from_str(
+            r#"{"aiProvider":"vercel","aiProviders":{"vercel":{"endpoint":"https://example.org","model":"google/test"},"local":{"model":"mine"}}}"#,
+        ).unwrap();
+        let loaded = loaded.normalize();
+        assert_eq!(loaded.ai_provider, "vercel");
+        assert_eq!(loaded.ai_providers.vercel.endpoint, crate::ai::GATEWAY_ENDPOINT);
+        assert_eq!(loaded.ai_providers.vercel.model, "google/test");
+        assert!(loaded.disabled_gateway_models.is_empty());
+        assert_eq!(loaded.ai_providers.local.model, "mine");
+        assert_eq!(loaded.clone().normalize(), loaded);
+    }
+
+    #[test]
     fn a_plaintext_assistant_key_migrates_and_is_not_written_back() {
         let loaded: super::BrowserSettings = serde_json::from_str(
             r#"{"assistantEndpoint":"https://openrouter.ai/api/v1","assistantModel":"openai/gpt-4o-mini","assistantKey":"sk-secret-value","theme":"zinc"}"#,
@@ -3732,7 +3749,7 @@ mod tests {
             Some("sk-secret-value")
         );
         let mut loaded = loaded.normalize();
-        assert_eq!(loaded.ai_provider, "custom");
+        assert_eq!(loaded.ai_provider, "local");
         assert_eq!(
             loaded.ai_providers.custom.endpoint,
             "https://openrouter.ai/api/v1"
@@ -3750,7 +3767,7 @@ mod tests {
         assert!(!saved.contains("assistantModel"));
         let again: super::BrowserSettings = serde_json::from_str(&saved).expect("round trip");
         let again = again.normalize();
-        assert_eq!(again.ai_provider, "custom");
+        assert_eq!(again.ai_provider, "local");
         assert_eq!(
             again.ai_providers.custom.endpoint,
             loaded.ai_providers.custom.endpoint
@@ -3795,11 +3812,14 @@ mod tests {
     fn ai_token_limits_default_when_missing_and_clamp() {
         let missing: super::BrowserSettings = serde_json::from_str("{}").expect("settings parse");
         let missing = missing.normalize();
-        assert_eq!(missing.ai_max_input_tokens, super::AI_INPUT_TOKENS_DEFAULT);
-        assert_eq!(
-            missing.ai_max_output_tokens,
-            super::AI_OUTPUT_TOKENS_DEFAULT
-        );
+        assert_eq!(missing.ai_max_input_tokens, 128_000);
+        assert_eq!(missing.ai_max_output_tokens, 16_384);
+        let previous: super::BrowserSettings =
+            serde_json::from_str(r#"{"aiMaxInputTokens":32768,"aiMaxOutputTokens":4096}"#).unwrap();
+        let previous = previous.normalize();
+        assert_eq!(previous.ai_max_input_tokens, 32_768);
+        assert_eq!(previous.ai_max_output_tokens, 4_096);
+
 
         let zero: super::BrowserSettings =
             serde_json::from_str(r#"{"aiMaxInputTokens":0,"aiMaxOutputTokens":0}"#)

@@ -7,11 +7,13 @@ import {
   CheckCircle2,
   Copy,
   Database,
+  PanelsTopLeft,
   ExternalLink,
   FileDown,
   FileText,
   FileUp,
   FlaskConical,
+  Image as ImageIcon,
   ListChecks,
   PanelRightClose,
   Pause,
@@ -67,13 +69,15 @@ import { cn } from "@/lib/cn";
 import { isActiveRun } from "@/lib/use-agent-run";
 import { useSettings } from "@/lib/use-browser";
 import { formatCost, runCost, useModelPrice } from "@/lib/use-model-prices";
+import { AgentAuditImage } from "./AgentAuditImage";
 import { AgentPlan } from "./AgentPlan";
 import { AgentPlaybookExportModal, AgentPlaybookImportModal } from "./AgentPlaybookIO";
 import { AgentPlaybookModal } from "./AgentPlaybookModal";
 import { AgentScheduleDialog } from "./AgentScheduleDialog";
+import { AgentTabs } from "./AgentTabs";
 import { formatClock, formatElapsed, formatTokens, inputClassName, STATUS_TEXT, STATUS_TONE } from "./agent-styles";
 
-type InspectorTab = "plan" | "sources" | "flows" | "telemetry";
+type InspectorTab = "plan" | "tabs" | "sources" | "flows" | "telemetry";
 
 type Props = {
   id: string;
@@ -304,7 +308,7 @@ function riskBadgeTone(risk: string): string {
   return "bg-sky-950/80 text-sky-200 ring-sky-700/70";
 }
 
-/** Four-tab Mission Inspector workbench for the selected agent run. */
+/** Mission Inspector workbench for the selected agent run. */
 export function AgentInspector({
   id,
   run,
@@ -334,6 +338,7 @@ export function AgentInspector({
   const [exportSource, setExportSource] = useState<{ flowId?: string; runId?: number } | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [auditEntries, setAuditEntries] = useState<AuditEntry[]>([]);
+  const [auditImage, setAuditImage] = useState<AuditEntry | null>(null);
   const [auditLoading, setAuditLoading] = useState(false);
 
   const settings = useSettings();
@@ -388,6 +393,7 @@ export function AgentInspector({
   }, [auditTabFilter]);
 
   useEffect(() => {
+    setAuditImage(null);
     if (tab !== "telemetry") {
       return;
     }
@@ -464,7 +470,7 @@ export function AgentInspector({
     return (snapshot?.runs ?? []).filter((flowRun) => flowRun.status === "running" || flowRun.status === "paused");
   }, [snapshot?.runs]);
 
-  const provider = settings?.aiProvider ?? "openai";
+  const provider = settings?.aiProvider ?? "local";
   const fallbackModel = settings?.automation.agentModel || settings?.aiProviders[provider]?.model || "";
   const modelName = (run?.model || fallbackModel).trim();
   const modelPrice = useModelPrice(run && run.tokensIn + run.tokensOut > 0 ? modelName : "");
@@ -680,6 +686,7 @@ export function AgentInspector({
       badge: plan.length > 0 ? `${planCompleted}/${plan.length}` : assertions.length > 0 ? String(assertions.length) : undefined,
       Icon: ListChecks,
     },
+    { key: "tabs", label: "Tabs", Icon: PanelsTopLeft },
     {
       key: "sources",
       label: "Sources",
@@ -707,9 +714,9 @@ export function AgentInspector({
     <section
       id={id}
       aria-label="Mission inspector"
-      className="flex min-h-0 flex-col overflow-hidden border-zinc-800 bg-zinc-950/90 text-zinc-100"
+      className="@container/inspector flex min-h-0 flex-1 flex-col overflow-hidden border-zinc-800 bg-zinc-950/90 text-zinc-100"
     >
-      <div id={`${id}-tabs`} role="tablist" aria-label="Mission inspector sections" className="flex items-center gap-1 border-b border-zinc-800 bg-zinc-900/40 px-2 py-1.5">
+      <div id={`${id}-tabs`} role="tablist" aria-label="Mission inspector sections" className="flex shrink-0 items-center border-b border-zinc-800 bg-zinc-900/40 px-1 py-1.5 @min-[360px]/inspector:gap-1">
         {onClose ? (
           <IconButton id={`${id}-close`} label="Collapse workbench" className="size-7 shrink-0" onClick={onClose}>
             <PanelRightClose id={`${id}-close-icon`} aria-hidden />
@@ -723,18 +730,19 @@ export function AgentInspector({
               key={key}
               type="button"
               role="tab"
+              title={badge ? `${label} (${badge})` : label}
               aria-selected={selected}
               aria-controls={`${id}-panel-${key}`}
               className={cn(
-                "inline-flex min-w-0 flex-1 items-center justify-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors",
+                "inline-flex min-w-0 flex-auto items-center justify-center gap-1 rounded-md px-1 py-1 text-[11px] font-medium transition-colors",
                 selected ? "bg-zinc-800 text-sky-300 ring-1 ring-zinc-700" : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200",
               )}
               onClick={() => setTab(key)}
             >
-              <Icon id={`${id}-tab-${key}-icon`} className="size-3 shrink-0" aria-hidden />
-              <span className="truncate">{label}</span>
+              <Icon id={`${id}-tab-${key}-icon`} className="hidden size-3 shrink-0 @min-[360px]/inspector:block" aria-hidden />
+              <span id={`${id}-tab-${key}-label`} className="truncate">{label}</span>
               {badge ? (
-                <span className={cn("rounded-full px-1 text-[10px] tabular-nums", selected ? "bg-sky-950/80 text-sky-300" : "bg-zinc-900 text-zinc-500")}>
+                <span id={`${id}-tab-${key}-badge`} className={cn("hidden rounded-full px-1 text-[10px] tabular-nums @min-[470px]/inspector:block", selected ? "bg-sky-950/80 text-sky-300" : "bg-zinc-900 text-zinc-500")}>
                   {badge}
                 </span>
               ) : null}
@@ -744,6 +752,7 @@ export function AgentInspector({
       </div>
 
       <div id={`${id}-body`} className="min-h-0 flex-1 overflow-y-auto p-3">
+        {tab === "tabs" && <AgentTabs id={id} run={run} onShowTab={onShowTab} />}
         {tab === "plan" ? (
           <div id={`${id}-panel-plan`} role="tabpanel" aria-labelledby={`${id}-tab-plan`} className="flex flex-col gap-3">
             <div id={`${id}-plan-summary`} className="flex items-center justify-between gap-2 rounded-md bg-zinc-900/70 px-2.5 py-2 text-xs ring-1 ring-zinc-800">
@@ -1751,12 +1760,15 @@ export function AgentInspector({
                 </IconButton>
               </div>
               {auditEntries.length > 0 ? (
-                <ul id={`${id}-telemetry-audit-list`} className="flex max-h-60 flex-col gap-1 overflow-y-auto pr-0.5">
+                <ul id={`${id}-telemetry-audit-list`} className="flex flex-col gap-1 p-0.5">
                   {auditEntries.map((entry, idx) => (
                     <li
                       id={`${id}-audit-${idx}`}
-                      key={`${entry.at}-${entry.action}-${idx}`}
-                      className="flex flex-col gap-0.5 rounded bg-zinc-950/70 px-2 py-1.5 text-[11px] ring-1 ring-zinc-800/80"
+                      key={entry.imageId ?? `${entry.at}-${entry.action}-${idx}`}
+                      className={cn(
+                        "relative flex shrink-0 flex-col gap-0.5 rounded bg-zinc-950/70 px-2 py-1.5 text-[11px] ring-1 ring-zinc-800/80",
+                        entry.imageId && "hover:bg-zinc-800 focus-within:ring-sky-400",
+                      )}
                     >
                       <div className="flex items-center gap-1.5">
                         <span className="shrink-0 font-mono text-[10px] tabular-nums text-zinc-500">
@@ -1773,6 +1785,20 @@ export function AgentInspector({
                             {hostOf(entry.url)}
                           </span>
                         ) : null}
+                        {entry.imageId ? (
+                          <button
+                            id={`${id}-audit-${idx}-view`}
+                            type="button"
+                            aria-haspopup="dialog"
+                            aria-label={`View ${entry.action} screenshot at ${formatClock(entry.at)}`}
+                            title="View what the agent saw"
+                            className="ml-auto inline-flex shrink-0 cursor-pointer items-center gap-1 text-[10px] font-medium text-sky-300 outline-none after:absolute after:inset-0"
+                            onClick={() => setAuditImage(entry)}
+                          >
+                            <ImageIcon id={`${id}-audit-${idx}-icon`} className="size-3" aria-hidden />
+                            View
+                          </button>
+                        ) : null}
                       </div>
                       {entry.detail ? (
                         <div className="line-clamp-2 text-[10px] text-zinc-300">{entry.detail}</div>
@@ -1784,6 +1810,14 @@ export function AgentInspector({
                 <p id={`${id}-telemetry-audit-empty`} className="text-[11px] text-zinc-500">
                   No automation audit events recorded yet.
                 </p>
+              )}
+              {auditImage?.imageId && (
+                <AgentAuditImage
+                  id={`${id}-audit-image`}
+                  key={auditImage.imageId}
+                  entry={auditImage}
+                  onClose={() => setAuditImage(null)}
+                />
               )}
             </div>
           </div>

@@ -1,4 +1,4 @@
-import { Brain, Columns2, ExternalLink, GitCompareArrows, GraduationCap, History, MessageSquare, PanelRight, Settings, Users, type LucideIcon } from "lucide-react";
+import { AppWindow, Brain, Columns2, ExternalLink, GitCompareArrows, GraduationCap, History, MessageSquare, PanelRight, Settings, Users, Wrench, type LucideIcon } from "lucide-react";
 import type { TabInfo } from "@type/browser";
 import { activateTab, createTab, navigate } from "@/lib/browser-client";
 import { cn } from "@/lib/cn";
@@ -7,7 +7,7 @@ import { focusRing } from "@/lib/focus-ring";
 const AI_SETTINGS_URL = "ce://agent-ai-settings";
 const AGENT_PAGE_URL = "ce://agent";
 
-export type AgentPanelView = "run" | "runs" | "memory" | "training" | "diff" | "swarm" | "arena" | "inspector";
+export type AgentPanelView = "run" | "runs" | "memory" | "tools" | "training" | "diff" | "swarm" | "arena" | "inspector";
 
 /** Opens the AI/Agent settings section, reusing a settings tab in this window. */
 export function openAiSettings(tabs: TabInfo[]) {
@@ -32,6 +32,7 @@ function openAgentPage(tabs: TabInfo[], runId: number | null) {
 
 type Props = {
   tabs: TabInfo[];
+  onOpenWindow: () => void;
   view: AgentPanelView;
   runCount: number;
   onView: (view: AgentPanelView) => void;
@@ -54,6 +55,7 @@ type Props = {
 /** Options bar for the docked panel: view and settings icons. Permissions sit under the composer. */
 export function AgentHeader({
   tabs,
+  onOpenWindow,
   view,
   runCount,
   onView,
@@ -69,8 +71,9 @@ export function AgentHeader({
 
   return (
     <div id="agent-header" className={cn("shrink-0 border-b border-zinc-800", page ? "pt-5" : "pt-0")}>
-      <div id="agent-panel-options" className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-3 py-1.5">
+      <div id="agent-panel-options" className="@container/panel-tools grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-3 py-1.5">
         <div id="agent-panel-options-start" className="flex items-center gap-1">
+          <ToolButton id="agent-panel-open-window" label="New window" icon={AppWindow} iconOnly title="Open Agent in new window" onClick={onOpenWindow} />
           {hideHistory ? null : (
             <ToolButton
               id="agent-panel-history"
@@ -84,9 +87,10 @@ export function AgentHeader({
             />
           )}
         </div>
-        <div id="agent-panel-options-center" className="flex items-center justify-center gap-1">
+        <div id="agent-panel-options-center" className="flex min-w-0 flex-wrap items-center justify-center gap-1">
           <ToolButton id="agent-panel-chat" label="Chat" icon={MessageSquare} active={view === "run"} title="Current chat" onClick={() => onView("run")} />
-          <ToolButton id="agent-panel-memory" label="Memory" icon={Brain} active={view === "memory"} title="What the agent remembers" onClick={() => pick("memory")} />
+          <ToolButton id="agent-panel-memory" label="Memory and Skills" compactLabel icon={Brain} active={view === "memory"} title="Memory and Skills" onClick={() => pick("memory")} />
+          <ToolButton id="agent-panel-tools" label="Tools" icon={Wrench} active={view === "tools"} title="Custom tools" onClick={() => pick("tools")} />
           <ToolButton id="agent-panel-training" label="Training" icon={GraduationCap} active={view === "training"} title="Training Studio" onClick={() => pick("training")} />
           <ToolButton
             id="agent-panel-diff"
@@ -149,6 +153,7 @@ export function ToolButton({
   disabled = false,
   badge = 0,
   iconOnly = false,
+  compactLabel = false,
   title,
   onClick,
 }: {
@@ -159,6 +164,8 @@ export function ToolButton({
   disabled?: boolean;
   badge?: number;
   iconOnly?: boolean;
+  /** Keep this label visible when only one fits beside the navigation icons. */
+  compactLabel?: boolean;
   title: string;
   onClick: () => void;
 }) {
@@ -179,7 +186,19 @@ export function ToolButton({
       onClick={onClick}
     >
       <Icon id={`${id}-icon`} className="size-3.5 shrink-0" aria-hidden />
-      {iconOnly ? null : <span id={`${id}-label`}>{label}</span>}
+      {!iconOnly && (
+        <span
+          id={`${id}-label`}
+          className={cn(
+            "whitespace-nowrap",
+            compactLabel
+              ? "@max-[440px]/page-tools:hidden @max-[504px]/panel-tools:hidden"
+              : "@max-[620px]/page-tools:hidden @max-[684px]/panel-tools:hidden",
+          )}
+        >
+          {label}
+        </span>
+      )}
       {badge > 0 ? (
         <span id={`${id}-badge`} className="rounded-full bg-sky-600 px-1.5 text-[10px] font-semibold tabular-nums text-white">
           {badge > 99 ? "99+" : badge}

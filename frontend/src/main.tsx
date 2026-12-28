@@ -15,7 +15,6 @@ import "./index.css";
 const StepsRecorderPage = lazy(() => import("./features/StepsRecorder/StepsRecorder.page").then(m => ({ default: m.StepsRecorderPage })));
 const StepsControls = lazy(() => import("./features/StepsRecorder/StepsControls").then(m => ({ default: m.StepsControls })));
 const AgentPage = lazy(() => import("./built_in_extensions/agent/Agent.page").then((module) => ({ default: module.AgentPage })));
-const AgentPanelPage = lazy(() => import("./built_in_extensions/agent/AgentPanel.page").then((module) => ({ default: module.AgentPanelPage })));
 const DeskDrivePage = lazy(() => import("./features/DeskDrive/DeskDrive.page"));
 const DeskDriveHud = lazy(() => import("./features/DeskDrive/DeskDriveHud.page"));
 const DesktopHudPage = lazy(() => import("./built_in_extensions/agent/DesktopHud.page").then((module) => ({ default: module.DesktopHudPage })));
@@ -118,12 +117,6 @@ function App() {
       return <StepsControls />;
     case "agent":
       return <AgentPage params={route.params} />;
-    case "agent-panel":
-      return (
-        <PanelSurface bootLabel="Agent">
-          <AgentPanelPage />
-        </PanelSurface>
-      );
     case "automations-panel":
       return (
         <PanelSurface>

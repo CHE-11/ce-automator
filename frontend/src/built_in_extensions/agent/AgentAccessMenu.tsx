@@ -6,6 +6,7 @@ import { Toggle } from "@/components/Toggle";
 import { ACCESS_TOGGLES, type AccessToggle } from "@/lib/agent-access";
 import { listDesktopPrograms, listDesktopWindows } from "@/lib/browser-client";
 import { cn } from "@/lib/cn";
+import { agentWindowName } from "@/lib/agent-tabs";
 import { useTabs } from "@/lib/use-browser";
 
 const ICONS: Record<AccessToggle, typeof Lock> = {
@@ -24,6 +25,7 @@ const ICONS: Record<AccessToggle, typeof Lock> = {
 };
 
 type Props = {
+  siteTabs: TabInfo[];
   id: string;
   access: AgentAccess;
   onChange: (access: AgentAccess) => void;
@@ -36,7 +38,7 @@ type Props = {
 };
 
 /** Which sites and which parts of the browser the agent may reach. */
-export function AgentAccessOptions({ id, access, onChange, scope, currentSite, blockedBySettings }: Props) {
+export function AgentAccessOptions({ id, siteTabs, access, onChange, scope, currentSite, blockedBySettings }: Props) {
   const site = access.site || currentSite;
   const tabsState = useTabs();
   const desktopBlocked = !!blockedBySettings.desktop;
@@ -153,7 +155,7 @@ export function AgentAccessOptions({ id, access, onChange, scope, currentSite, b
                   <TabPicker
                     id={`${id}-tab-picker`}
                     access={access}
-                    tabs={tabsState.windowTabs}
+                    tabs={siteTabs}
                     activeId={tabsState.activeId}
                     onChange={onChange}
                   />
@@ -180,7 +182,8 @@ type TabPickerProps = {
 /** All tabs, or only the tabs the user ticks. The run's own tab and tabs it opens stay reachable. */
 function TabPicker({ id, access, tabs, activeId, onChange }: TabPickerProps) {
   const chosen = access.allowedTabs ?? [];
-  const limited = chosen.length > 0;
+  const [choosing, setChoosing] = useState(false);
+  const limited = choosing || chosen.length > 0;
   const live = new Set(tabs.map((tab) => tab.id));
   const missing = chosen.filter((tabId) => !live.has(tabId)).length;
 
@@ -208,12 +211,11 @@ function TabPicker({ id, access, tabs, activeId, onChange }: TabPickerProps) {
         )}
         onClick={() => {
           if (value === "all") {
+            setChoosing(false);
             setChosen([]);
           } else if (!limited) {
-            const first = activeId ?? tabs[0]?.id;
-            if (first != null) {
-              setChosen([first]);
-            }
+            if (activeId != null && live.has(activeId)) setChosen([activeId]);
+            else setChoosing(true);
           }
         }}
       >
@@ -225,7 +227,7 @@ function TabPicker({ id, access, tabs, activeId, onChange }: TabPickerProps) {
   return (
     <li id={id} className="mb-1 ml-6 mr-1 flex flex-col gap-1.5 rounded-md bg-zinc-950/60 p-1.5 ring-1 ring-zinc-800">
       <div id={`${id}-modes`} role="radiogroup" aria-label="Which tabs" className="flex rounded-md bg-zinc-900 p-0.5 ring-1 ring-zinc-800">
-        {mode("all", "All tabs")}
+        {mode("all", "Task window")}
         {mode("chosen", "Only these tabs")}
       </div>
       {limited ? (
@@ -256,6 +258,9 @@ function TabPicker({ id, access, tabs, activeId, onChange }: TabPickerProps) {
                     <span id={`${id}-tab-${tab.id}-title`} className="min-w-0 flex-1 truncate text-[11px] text-zinc-200">
                       {tab.title || tab.url || "New tab"}
                     </span>
+                    <span id={`${id}-tab-${tab.id}-window`} className="shrink-0 text-[10px] text-zinc-500">
+                      {agentWindowName(tab)}
+                    </span>
                     {tab.id === activeId ? (
                       <span id={`${id}-tab-${tab.id}-current`} className="shrink-0 text-[10px] text-zinc-500">
                         current
@@ -267,8 +272,8 @@ function TabPicker({ id, access, tabs, activeId, onChange }: TabPickerProps) {
             })}
           </ul>
           <p id={`${id}-hint`} className="px-1 text-[10px] leading-4 text-zinc-500">
-            {chosen.length} of {tabs.length} tab{tabs.length === 1 ? "" : "s"} allowed. The agent&apos;s own tab and tabs it opens
-            stay reachable.{missing > 0 ? ` ${missing} chosen tab${missing === 1 ? " is" : "s are"} closed.` : ""}
+            {chosen.length ? `${chosen.length} of ${tabs.length} tabs allowed. The task tab and tabs it opens stay reachable.` :
+              "Select a tab to apply this limit. The first selection is the task tab unless you mention one with @."}{missing > 0 ? ` ${missing} chosen tab${missing === 1 ? " is" : "s are"} closed.` : ""}
           </p>
         </>
       ) : null}

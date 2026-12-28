@@ -1,99 +1,67 @@
-import { useCallback, useEffect, useSyncExternalStore } from "react";
-import type { AiProviderId } from "@type/browser";
-import { listAiModels } from "@/lib/browser-client";
-import { errorText } from "../../features/Settings/SettingsControls";
+import { useCallback, useEffect, useState } from "react";
+import type { AiProviderId, GatewayModel, ModelPrice } from "@type/browser";
+import { aiModelPrices, gatewayCatalog, listAiModelsForProvider } from "@/lib/browser-client";
+import { errorText } from "@/features/Settings/SettingsControls";
 
-type ModelSnapshot = {
-  provider: string;
-  models: string[];
-  loading: boolean;
-  error: string;
-  loaded: boolean;
-};
+/** Both Settings model pickers share this request. Local servers load on focus. */
+export function useAiModels(provider: AiProviderId, validated: boolean) {
+  const locked = provider === "vercel" && !validated;
+  const [models, setModels] = useState<string[]>([]);
+  const [gateway, setGateway] = useState<GatewayModel[]>([]);
+  const [prices, setPrices] = useState<Record<string, ModelPrice>>({});
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [revision, setRevision] = useState(0);
+  const refresh = useCallback(() => setRevision((value) => value + 1), []);
 
-const EMPTY_MODELS: string[] = [];
-
-let snapshot: ModelSnapshot = {
-  provider: "",
-  models: EMPTY_MODELS,
-  loading: false,
-  error: "",
-  loaded: false,
-};
-
-const subscribers = new Set<() => void>();
-let generation = 0;
-let running: { provider: string; promise: Promise<void> } | null = null;
-
-function publish(next: ModelSnapshot) {
-  snapshot = next;
-  for (const subscriber of subscribers) {
-    subscriber();
-  }
-}
-
-function subscribe(subscriber: () => void) {
-  subscribers.add(subscriber);
-  return () => {
-    subscribers.delete(subscriber);
-  };
-}
-
-function getSnapshot() {
-  return snapshot;
-}
-
-/** Loads the active provider's models. OpenAI and Claude results are text chat models. */
-export function loadAiModels(provider: string, force = false) {
-  if (!force && running?.provider === provider) {
-    return running.promise;
-  }
-  if (!force && snapshot.provider === provider && snapshot.loaded && !snapshot.loading) {
-    return Promise.resolve();
-  }
-  const ticket = ++generation;
-  const keep = snapshot.provider === provider ? snapshot.models : EMPTY_MODELS;
-  publish({ provider, models: keep, loading: true, error: "", loaded: false });
-  const promise = listAiModels()
-    .then((models) => {
-      if (ticket !== generation) {
-        return;
-      }
-      publish({ provider, models, loading: false, error: "", loaded: true });
-    })
-    .catch((reason: unknown) => {
-      if (ticket !== generation) {
-        return;
-      }
-      publish({ provider, models: EMPTY_MODELS, loading: false, error: errorText(reason), loaded: true });
-    })
-    .finally(() => {
-      if (running?.promise === promise) {
-        running = null;
-      }
-    });
-  running = { provider, promise };
-  return promise;
-}
-
-export function useAiModels(provider: AiProviderId, remote: boolean) {
-  const current = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   useEffect(() => {
-    if (!remote) {
+    if (provider === "local" && !revision) {
+      setModels([]);
+      setError("");
+      setLoading(false);
       return;
     }
-    void loadAiModels(provider);
-  }, [provider, remote]);
-  const refresh = useCallback(() => {
-    if (remote) {
-      void loadAiModels(provider, true);
-    }
-  }, [provider, remote]);
-  if (!remote) {
-    return { models: EMPTY_MODELS, loading: false, error: "", refresh };
-  }
-  if (current.provider !== provider) {
-    return { models: EMPTY_MODELS, loading: true, error: "", refresh };
-  }
-  return { models: current.models, loading: current.loading, error: current.error, refresh };
+    let active = true;
+    setLoading(true);
+    setError("");
+    const request = provider === "vercel"
+      ? gatewayCatalog().then((rows) => {
+          if (active) setGateway(rows);
+          return rows.filter((row) => row.supported).map((row) => row.id);
+        })
+      : listAiModelsForProvider(provider);
+    void request
+      .then((next) => {
+        if (active) setModels(next);
+      })
+      .catch((reason: unknown) => {
+        if (!active) return;
+        if (provider === "local") setModels([]);
+        setError(errorText(reason));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [provider, revision]);
+
+  useEffect(() => {
+    setPrices({});
+    if (locked || !models.length) return;
+    let active = true;
+    void aiModelPrices(models)
+      .then((next) => {
+        if (active) setPrices(next);
+      })
+      .catch(() => {
+        // Price estimates are optional. Keep the model list usable offline.
+      });
+    return () => {
+      active = false;
+    };
+  }, [locked, models]);
+
+  return { models, gateway, prices, locked, loading, error, refresh };
 }

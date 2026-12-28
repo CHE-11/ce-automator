@@ -3,11 +3,8 @@ import {
   AlertTriangle,
   Brain,
   CheckCircle2,
-  ChevronDown,
   ChevronRight,
-  ChevronUp,
   Copy,
-  Database,
   Download,
   Eye,
   EyeOff,
@@ -16,17 +13,13 @@ import {
   MousePointerClick,
   Pencil,
   RefreshCw,
-  RotateCcw,
-  Search,
   ShieldAlert,
   ShieldCheck,
   SkipForward,
-  Star,
   Table2,
   User,
   Workflow,
   Wrench,
-  X,
 } from "lucide-react";
 import type { AgentRun, AgentStep, AgentStepKind, ForkOptions } from "@type/browser";
 import { Button } from "@/components/Button";
@@ -37,11 +30,12 @@ import { chooseSavePath, copyText, writeTextFile } from "@/lib/browser-client";
 import { cn } from "@/lib/cn";
 import { useModelCatalog } from "@/lib/use-model-prices";
 import { chatFileName, formatWholeChat } from "./agent-chat-export";
-import { AGENT_TIMELINE_FILTERS, type AgentTimelineFilter } from "./agent-timeline-filter";
+import { matchesTimelineFilter as matches } from "@/lib/agent-timeline-search";
+import type { AgentTimelineFilter } from "./agent-timeline-filter";
 import { formatClock, inputClassName } from "./agent-styles";
 import { AgentArtifactCard, extractInlineArtifact } from "./AgentArtifactCard";
 import { LongMessage } from "./AgentError";
-import { AgentStepFeedback } from "./AgentStepFeedback";
+import { AgentStepCorrection, AgentStepFeedback } from "./AgentStepFeedback";
 
 const ICONS: Record<AgentStepKind, typeof Brain> = {
   think: Brain,
@@ -70,7 +64,11 @@ const OPEN_GROUPS = 4;
 
 type Indexed = { step: AgentStep; index: number };
 type Group = { head: Indexed | null; items: Indexed[] };
-type MenuState = { x: number; y: number; index: number; text: string };
+type MenuState = { x: number; y: number; index: number; text: string; correctionRating?: 1 | -1 };
+
+function canRate(step: AgentStep | undefined) {
+  return step?.kind === "answer" || step?.kind === "think" || step?.kind === "action" || step?.kind === "tool";
+}
 
 function groupSteps(steps: AgentStep[]) {
   const groups: Group[] = [];
@@ -84,19 +82,6 @@ function groupSteps(steps: AgentStep[]) {
     groups[groups.length - 1].items.push(entry);
   });
   return groups;
-}
-
-function matches(filter: AgentTimelineFilter, kind: AgentStepKind) {
-  if (filter === "chat") {
-    return kind === "user" || kind === "think" || kind === "answer";
-  }
-  if (filter === "actions") {
-    return kind === "action" || kind === "tool" || kind === "approved";
-  }
-  if (filter === "problems") {
-    return kind === "error" || kind === "blocked";
-  }
-  return true;
 }
 
 function errorOf(reason: unknown) {
@@ -117,7 +102,9 @@ type Props = {
   id: string;
   run: AgentRun;
   steps: AgentStep[];
-  filter?: AgentTimelineFilter;
+  filter: AgentTimelineFilter;
+  searchQuery: string;
+  matchingEntries: Indexed[] | null;
   /** Bumps when Expand all / Collapse all is pressed. */
   foldAll?: FoldAll | null;
   /** What the model is writing now, while the run works. */
@@ -128,13 +115,9 @@ type Props = {
   onNotice?: (text: string) => void;
   /** Replaces this user message and drops the chat after it. Index is into `steps`. */
   onEdit?: (index: number, text: string) => void;
-  onFilter?: (filter: AgentTimelineFilter) => void;
-  onRerun?: (goal: string) => void;
   onRateStep?: (stepIndex: number, rating: number, note: string, saveCorrection: boolean) => void;
-  onToggleGold?: (gold: boolean) => void;
   onPromotePlaybook?: (stepIndices?: number[]) => void;
   onForkStep?: (stepIndex: number, options: ForkOptions) => void;
-  onOpenTraining?: () => void;
 };
 
 /** The run's chat: user and agent messages stay visible, and each one can be hidden or shown. Actions under an agent message fold separately. */
@@ -142,20 +125,18 @@ export function AgentTimeline({
   id,
   run,
   steps,
-  filter = "all",
+  filter: activeFilter,
+  searchQuery,
+  matchingEntries,
   foldAll = null,
   streaming,
   onCockpit,
   onSaveFlow,
   onNotice,
   onEdit,
-  onFilter,
-  onRerun,
   onRateStep,
-  onToggleGold,
   onPromotePlaybook,
   onForkStep,
-  onOpenTraining,
 }: Props) {
   const end = useRef<HTMLDivElement | null>(null);
   const [toggled, setToggled] = useState<Record<number, boolean>>({});
@@ -165,27 +146,14 @@ export function AgentTimeline({
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [editing, setEditing] = useState<{ index: number; text: string } | null>(null);
   const [forking, setForking] = useState<ForkDraft | null>(null);
-  const [toolbarOpen, setToolbarOpen] = useState(true);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [localFilter, setLocalFilter] = useState<AgentTimelineFilter>(filter);
   const { models } = useModelCatalog();
   const stepCount = steps.length;
 
   useEffect(() => {
-    setLocalFilter(filter);
-  }, [filter]);
-
-  useEffect(() => {
-    setSearchQuery("");
+    setMenu(null);
     setInlineArtifactsOpen({});
     setForking(null);
   }, [run.id]);
-
-  const activeFilter = onFilter ? filter : localFilter;
-  const selectFilter = (next: AgentTimelineFilter) => {
-    setLocalFilter(next);
-    onFilter?.(next);
-  };
 
   useEffect(() => {
     setEditing(null);
@@ -225,7 +193,7 @@ export function AgentTimeline({
   }, [foldAll?.key, foldAll?.open]);
 
   const openMenu = (event: ReactMouseEvent, index: number, text: string) => {
-    if (!text.trim() && !steps[index]?.artifact && !onForkStep) {
+    if (!text.trim() && !steps[index]?.artifact && !onForkStep && !(onRateStep && canRate(steps[index]))) {
       return;
     }
     event.preventDefault();
@@ -426,15 +394,6 @@ export function AgentTimeline({
               </Button>
             </div>
           ) : null}
-          {onRateStep && (step.kind === "action" || step.kind === "tool") ? (
-            <div id={`${id}-${index}-feedback-row`} className="mt-1.5 flex items-center gap-2">
-              <AgentStepFeedback
-                id={`${id}-${index}-feedback`}
-                feedback={step.feedback}
-                onRate={(rating, note, saveCorrection) => onRateStep(index, rating, note, saveCorrection)}
-              />
-            </div>
-          ) : null}
           {forkForm(index, step)}
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1">
@@ -602,13 +561,6 @@ export function AgentTimeline({
           <div className="flex items-center gap-1.5 text-[11px] text-emerald-400">
             <CheckCircle2 id={`${id}-${index}-icon`} className="size-3.5" aria-hidden />
             <span>Finished</span>
-            {onRateStep ? (
-              <AgentStepFeedback
-                id={`${id}-${index}-feedback`}
-                feedback={step.feedback}
-                onRate={(rating, note, saveCorrection) => onRateStep(index, rating, note, saveCorrection)}
-              />
-            ) : null}
             <div className="ml-auto flex items-center gap-1">
               {onForkStep ? (
                 <button
@@ -696,24 +648,9 @@ export function AgentTimeline({
             <div id={`${id}-${index}-status`} className="mt-1 flex items-center gap-1.5 text-[11px] text-emerald-400">
               <CheckCircle2 id={`${id}-${index}-icon`} className="size-3.5" aria-hidden />
               <span>Finished</span>
-              {onRateStep ? (
-                <AgentStepFeedback
-                  id={`${id}-${index}-feedback`}
-                  feedback={step.feedback}
-                  onRate={(rating, note, saveCorrection) => onRateStep(index, rating, note, saveCorrection)}
-                />
-              ) : null}
               <time id={`${id}-${index}-time`} className="ml-auto text-[10px] text-zinc-600">
                 {formatClock(step.at)}
               </time>
-            </div>
-          ) : onRateStep && step.kind === "think" ? (
-            <div id={`${id}-${index}-feedback-row`} className="mt-1 flex items-center gap-2">
-              <AgentStepFeedback
-                id={`${id}-${index}-feedback`}
-                feedback={step.feedback}
-                onRate={(rating, note, saveCorrection) => onRateStep(index, rating, note, saveCorrection)}
-              />
             </div>
           ) : null}
           {open && count > 0 ? (
@@ -740,192 +677,19 @@ export function AgentTimeline({
     );
   };
 
+  const feedbackProps = menu && onRateStep && canRate(steps[menu.index]) ? {
+    id: `${id}-${menu.index}-feedback`,
+    feedback: steps[menu.index].feedback,
+    onRate: (rating: number, note: string, saveCorrection: boolean) => onRateStep(menu.index, rating, note, saveCorrection),
+    onClose: closeMenu,
+  } : null;
   const menuOpen = menu ? shown(menu.index) : true;
   const menuLong = menu ? isLongMessage(menu.text) : false;
   const scrollParentId = id.startsWith("agent-page") ? "agent-page-body" : "agent-panel-body";
-  const needle = searchQuery.trim().toLowerCase();
-  const isSearching = needle.length > 0;
-  const matchingEntries = isSearching
-    ? steps
-        .map((step, index) => ({ step, index }))
-        .filter(({ step }) => matches(activeFilter, step.kind) && (step.text.toLowerCase().includes(needle) || step.detail.toLowerCase().includes(needle)))
-    : [];
 
   return (
-    <div id={id} className="flex flex-col gap-2">
-      {steps.length > 0 ? (
-        <div id={`${id}-toolbar`} className="flex flex-col gap-1.5 rounded-lg bg-zinc-900/60 px-2 py-1.5 ring-1 ring-zinc-800/80">
-          {toolbarOpen ? (
-            <>
-              <div id={`${id}-toolbar-search-row`} className="flex items-center gap-1.5">
-                <div className="relative min-w-0 flex-1">
-                  <Search className="pointer-events-none absolute left-2 top-1/2 size-3 -translate-y-1/2 text-zinc-500" aria-hidden />
-                  <input
-                    id={`${id}-search-input`}
-                    type="text"
-                    className={cn(inputClassName, "h-6.5 py-0.5 pl-6.5 pr-6 text-xs")}
-                    placeholder="Search steps…"
-                    aria-label="Search timeline steps"
-                    value={searchQuery}
-                    onChange={(event) => setSearchQuery(event.target.value)}
-                  />
-                  {searchQuery ? (
-                    <button
-                      id={`${id}-search-clear`}
-                      type="button"
-                      aria-label="Clear search"
-                      title="Clear search"
-                      className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-zinc-500 hover:text-zinc-200"
-                      onClick={() => setSearchQuery("")}
-                    >
-                      <X className="size-3" aria-hidden />
-                    </button>
-                  ) : null}
-                </div>
-                {isSearching ? (
-                  <span id={`${id}-search-count`} className="shrink-0 rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] tabular-nums text-sky-300">
-                    {matchingEntries.length} {matchingEntries.length === 1 ? "match" : "matches"}
-                  </span>
-                ) : null}
-                <button
-                  id={`${id}-toolbar-collapse`}
-                  type="button"
-                  aria-expanded={true}
-                  aria-label="Collapse transcript toolbar"
-                  title="Collapse toolbar"
-                  className="inline-flex size-6 shrink-0 items-center justify-center rounded text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-                  onClick={() => setToolbarOpen(false)}
-                >
-                  <ChevronUp className="size-3.5" aria-hidden />
-                </button>
-              </div>
-              <div id={`${id}-toolbar-actions-row`} className="flex flex-wrap items-center justify-between gap-1.5">
-                <div id={`${id}-toolbar-filters`} role="tablist" aria-label="Filter timeline steps" className="flex flex-wrap items-center gap-1">
-                  {AGENT_TIMELINE_FILTERS.map((item) => (
-                    <button
-                      id={`${id}-toolbar-filter-${item.value}`}
-                      key={item.value}
-                      type="button"
-                      role="tab"
-                      aria-selected={activeFilter === item.value}
-                      className={cn(
-                        "rounded-full px-2 py-0.5 text-[10px] ring-1 transition-colors",
-                        activeFilter === item.value
-                          ? "bg-zinc-800 text-sky-300 ring-zinc-600"
-                          : "text-zinc-400 ring-zinc-800 hover:text-zinc-100",
-                      )}
-                      onClick={() => selectFilter(item.value)}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
-                <div id={`${id}-toolbar-actions`} className="flex flex-wrap items-center gap-1">
-                  <Button
-                    id={`${id}-copy-report`}
-                    size="xs"
-                    variant="ghost"
-                    onClick={() => runAction("Copied report", () => copyText(formatWholeChat(run, steps)))}
-                  >
-                    <Copy className="size-3" aria-hidden />
-                    Copy report
-                  </Button>
-                  <Button
-                    id={`${id}-export-md`}
-                    size="xs"
-                    variant="ghost"
-                    onClick={() => runAction("Exported .md", () => saveText(run.goal, formatWholeChat(run, steps)))}
-                  >
-                    <Download className="size-3" aria-hidden />
-                    Export .md
-                  </Button>
-                  {onToggleGold ? (
-                    <Button
-                      id={`${id}-gold`}
-                      size="xs"
-                      variant={run.gold ? "secondary" : "ghost"}
-                      className={run.gold ? "border-amber-600/60 bg-amber-950/40 text-amber-300 hover:bg-amber-950/60" : undefined}
-                      aria-pressed={!!run.gold}
-                      title={run.gold ? "Unmark gold example" : "Mark run as gold example"}
-                      onClick={() => onToggleGold(!run.gold)}
-                    >
-                      <Star className={cn("size-3", run.gold && "fill-amber-400 text-amber-400")} aria-hidden />
-                      Gold
-                    </Button>
-                  ) : null}
-                  {onPromotePlaybook ? (
-                    <Button
-                      id={`${id}-promote`}
-                      size="xs"
-                      variant="outline"
-                      disabled={steps.length === 0}
-                      title="Promote run to reusable playbook"
-                      onClick={() => onPromotePlaybook()}
-                    >
-                      <Workflow className="size-3" aria-hidden />
-                      Promote…
-                    </Button>
-                  ) : null}
-                  {onOpenTraining ? (
-                    <Button
-                      id={`${id}-training`}
-                      size="xs"
-                      variant="ghost"
-                      title="Open Dataset & Training Studio"
-                      onClick={onOpenTraining}
-                    >
-                      <Database className="size-3" aria-hidden />
-                      Dataset / Training
-                    </Button>
-                  ) : null}
-                  {onRerun ? (
-                    <Button
-                      id={`${id}-rerun`}
-                      size="xs"
-                      variant="outline"
-                      disabled={!run.goal.trim()}
-                      onClick={() => onRerun(run.goal)}
-                    >
-                      <RotateCcw className="size-3" aria-hidden />
-                      Re-run
-                    </Button>
-                  ) : null}
-                </div>
-              </div>
-            </>
-          ) : (
-            <div id={`${id}-toolbar-collapsed`} className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-[11px] text-zinc-400">
-                <Search className="size-3 text-zinc-500" aria-hidden />
-                <span>Transcript tools</span>
-                {activeFilter !== "all" ? (
-                  <span className="rounded-full bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-300">
-                    {AGENT_TIMELINE_FILTERS.find((item) => item.value === activeFilter)?.label ?? activeFilter}
-                  </span>
-                ) : null}
-                {isSearching ? (
-                  <span className="rounded-full bg-sky-950/80 px-1.5 py-0.5 text-[10px] tabular-nums text-sky-300">
-                    {matchingEntries.length} {matchingEntries.length === 1 ? "match" : "matches"}
-                  </span>
-                ) : null}
-              </div>
-              <button
-                id={`${id}-toolbar-expand`}
-                type="button"
-                aria-expanded={false}
-                aria-label="Expand transcript toolbar"
-                title="Expand toolbar"
-                className="inline-flex size-6 shrink-0 items-center justify-center rounded text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-                onClick={() => setToolbarOpen(true)}
-              >
-                <ChevronDown className="size-3.5" aria-hidden />
-              </button>
-            </div>
-          )}
-        </div>
-      ) : null}
-
-      {isSearching ? (
+    <div id={id} data-agent-popover={menu ? "" : undefined} className="flex flex-col gap-2">
+      {matchingEntries ? (
         matchingEntries.length > 0 ? (
           <ol id={`${id}-search-results`} className="flex flex-col gap-1.5">
             {matchingEntries.map(({ step, index }) =>
@@ -998,8 +762,10 @@ export function AgentTimeline({
         </datalist>
       ) : null}
 
-      {menu ? (
-        <ContextMenu id={`${id}-menu`} label="Message" x={menu.x} y={menu.y} onClose={closeMenu} scrollParentId={scrollParentId}>
+      {menu?.correctionRating && feedbackProps ? (
+        <AgentStepCorrection {...feedbackProps} rating={menu.correctionRating} />
+      ) : menu ? (
+        <ContextMenu id={`${id}-menu`} label="Message" x={menu.x} y={menu.y} onClose={closeMenu} scrollParentId={scrollParentId} className="max-h-[calc(100vh-1rem)] overflow-y-auto">
           {onEdit && steps[menu.index]?.kind === "user" ? (
             <ContextMenuItem
               id={`${id}-menu-edit`}
@@ -1035,6 +801,9 @@ export function AgentTimeline({
             label="Save whole chat…"
             onClick={() => runAction("Saved chat", () => saveText(run.goal, formatWholeChat(run, steps)))}
           />
+          {feedbackProps ? (
+            <AgentStepFeedback {...feedbackProps} onCorrect={(correctionRating) => setMenu({ ...menu, correctionRating })} />
+          ) : null}
           <ContextMenuSeparator id={`${id}-menu-sep-run`} />
           {run.flowSteps > 0 && onSaveFlow ? (
             <ContextMenuItem

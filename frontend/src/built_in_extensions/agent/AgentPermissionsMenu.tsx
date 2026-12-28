@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { ChevronDown, KeyRound, Pin, PinOff, Shield, SlidersHorizontal } from "lucide-react";
-import type { AgentAccess, AgentAutonomy } from "@type/browser";
+import type { AgentAccess, AgentAutonomy, TabInfo } from "@type/browser";
 import type { AccessToggle } from "@/lib/agent-access";
 import { applyProfile, detectProfile, GUARDRAIL_PROFILES, profileById } from "@/lib/agent-profiles";
 import { cn } from "@/lib/cn";
@@ -11,6 +11,7 @@ import { AgentAutonomyPicker } from "./AgentAutonomyPicker";
 type Props = {
   id: string;
   access: AgentAccess;
+  siteTabs: TabInfo[];
   onAccess: (access: AgentAccess) => void;
   autonomy?: AgentAutonomy;
   onAutonomy?: (autonomy: AgentAutonomy) => void;
@@ -27,6 +28,7 @@ type Props = {
 export function AgentPermissionsMenu({
   id,
   access,
+  siteTabs,
   onAccess,
   autonomy = "ask",
   onAutonomy,
@@ -202,7 +204,7 @@ export function AgentPermissionsMenu({
             Model, thinking, and token limits are the labels under the composer.
           </p>
           <div id={`${id}-access`} className="border-t border-zinc-800 pt-2">
-            <AgentAccessOptions id={`${id}-access`} access={access} onChange={onAccess} scope={scope} currentSite={currentSite} blockedBySettings={blockedBySettings} />
+            <AgentAccessOptions siteTabs={siteTabs} id={`${id}-access`} access={access} onChange={onAccess} scope={scope} currentSite={currentSite} blockedBySettings={blockedBySettings} />
           </div>
         </div>
       ) : null}

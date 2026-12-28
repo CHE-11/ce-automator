@@ -1,4 +1,4 @@
-//! The side column beside the pages. The agent panel and the automations panel share it.
+//! The side column beside the pages for automations, scripting and console.
 //!
 //! Dragging its left edge calls `track_resize`. The pointer leaves the panel webview as the
 //! column grows, so the drag follows the screen cursor until the mouse button comes up.
@@ -64,12 +64,6 @@ impl Drop for ResizeGuard {
     }
 }
 
-/// Opens or closes the agent panel in `window`. `open` forces a state. Returns whether it is open.
-/// Other docked panels stay where they are.
-pub fn toggle(app: &AppHandle, window: &str, open: Option<bool>) -> Result<bool, String> {
-    toggle_kind(app, window, tabs::SidePanel::Agent, open, true)
-}
-
 /// Opens or closes the automations panel in `window`. `open` forces a state. Returns whether it is open.
 pub fn toggle_automations(
     app: &AppHandle,
@@ -121,7 +115,7 @@ fn toggle_kind(
             window,
             id,
             kind.title(),
-            builtin_edge(app, kind),
+            tabs::PanelEdge::Right,
             fitted_width(app, window, kind, saved_width(app)),
             min,
             true,
@@ -137,9 +131,6 @@ fn toggle_kind(
 
 fn ensure_kind(app: &AppHandle, window: &str, kind: tabs::SidePanel) -> Result<(), String> {
     match kind {
-        tabs::SidePanel::Agent => {
-            ensure_view(app, window, &tabs::agent_panel_label(window), "agent-panel")
-        }
         tabs::SidePanel::Automations => ensure_view(
             app,
             window,
@@ -164,15 +155,6 @@ fn ensure_kind(app: &AppHandle, window: &str, kind: tabs::SidePanel) -> Result<(
 
 fn saved_width(app: &AppHandle) -> f64 {
     settings::get(app).agent_panel_width as f64
-}
-
-/// Edge a built-in panel opens on. The agent panel remembers its side; the others stay right.
-fn builtin_edge(app: &AppHandle, kind: tabs::SidePanel) -> tabs::PanelEdge {
-    if kind == tabs::SidePanel::Agent {
-        tabs::parse_panel_edge(&settings::get(app).agent_panel_edge)
-    } else {
-        tabs::PanelEdge::Right
-    }
 }
 
 fn edge_name(edge: tabs::PanelEdge) -> &'static str {
@@ -902,13 +884,7 @@ pub fn restore_dock(app: &AppHandle, panels: &[tabs::DockRecord]) {
     }
     let entries = panels
         .iter()
-        .filter_map(|record| {
-            let mut entry = entry_from_record(app, record)?;
-            if let Some(kind) = builtin_kind(&record.id) {
-                entry.edge = builtin_edge(app, kind);
-            }
-            Some(entry)
-        })
+        .filter_map(|record| entry_from_record(app, record))
         .collect();
     tabs::restore_active_dock(app, entries);
     tabs::layout(app, tabs::WINDOW);
@@ -970,7 +946,6 @@ pub fn prepare_active_panels(app: &AppHandle, window: &str) {
 
 fn builtin_kind(id: &str) -> Option<tabs::SidePanel> {
     match id {
-        tabs::AGENT_PANEL_ID => Some(tabs::SidePanel::Agent),
         tabs::AUTOMATIONS_PANEL_ID => Some(tabs::SidePanel::Automations),
         tabs::SCRIPTING_PANEL_ID => Some(tabs::SidePanel::Scripting),
         tabs::CONSOLE_PANEL_ID => Some(tabs::SidePanel::Console),
@@ -1060,6 +1035,16 @@ pub fn close_scripting_window(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::width_beside_pointer;
+
+    #[test]
+    fn saved_agent_panels_are_skipped_while_other_panels_restore() {
+        use crate::tabs::{self, SidePanel};
+
+        assert_eq!(super::builtin_kind(tabs::AGENT_PANEL_ID), None);
+        for kind in [SidePanel::Automations, SidePanel::Scripting, SidePanel::Console] {
+            assert_eq!(super::builtin_kind(kind.dock_id()), Some(kind));
+        }
+    }
 
     #[test]
     fn the_left_edge_follows_the_pointer() {

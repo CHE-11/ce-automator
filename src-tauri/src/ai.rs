@@ -8,23 +8,32 @@ use tauri::AppHandle;
 
 use crate::{secrets, settings};
 
-pub const OPENAI_ENDPOINT: &str = "https://api.openai.com/v1";
-pub const CLAUDE_ENDPOINT: &str = "https://api.anthropic.com/v1";
+pub const GATEWAY_ENDPOINT: &str = "https://ai-gateway.vercel.sh/v1";
+pub const GATEWAY_MODEL: &str = "openai/gpt-4o-mini";
 pub const LOCAL_ENDPOINT: &str = "http://127.0.0.1:11434/v1";
-const ANTHROPIC_VERSION: &str = "2023-06-01";
-const ANTHROPIC_MAX_TOKENS: u32 = 1024;
 
 pub fn localhost_endpoint(endpoint: &str) -> bool {
-    let lower = endpoint.to_ascii_lowercase();
-    lower.contains("://127.0.0.1") || lower.contains("://localhost") || lower.contains("://[::1]")
+    let Ok(url) = url::Url::parse(endpoint.trim()) else {
+        return false;
+    };
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return false;
+    }
+    match url.host() {
+        Some(url::Host::Domain(name)) => name == "localhost",
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
 }
 
 pub fn chat_url(endpoint: &str) -> String {
     format!("{}/chat/completions", endpoint.trim().trim_end_matches('/'))
-}
-
-pub fn messages_url(endpoint: &str) -> String {
-    format!("{}/messages", endpoint.trim().trim_end_matches('/'))
 }
 
 pub fn models_url(endpoint: &str) -> String {
@@ -33,33 +42,27 @@ pub fn models_url(endpoint: &str) -> String {
 
 pub fn provider_id(settings: &settings::BrowserSettings) -> &'static str {
     match settings.ai_provider.as_str() {
-        "openai" => "openai",
-        "claude" => "claude",
-        "custom" => "custom",
+        "vercel" => "vercel",
         _ => "local",
     }
 }
 
 pub fn active_slot(settings: &settings::BrowserSettings) -> settings::AiProviderSlot {
     match provider_id(settings) {
-        "openai" => settings.ai_providers.openai.clone(),
-        "claude" => settings.ai_providers.claude.clone(),
-        "custom" => settings.ai_providers.custom.clone(),
+        "vercel" => settings.ai_providers.vercel.clone(),
         _ => settings.ai_providers.local.clone(),
     }
 }
 
 pub fn endpoint_of(settings: &settings::BrowserSettings) -> String {
-    let slot = active_slot(settings);
-    let endpoint = slot.endpoint.trim();
-    if !endpoint.is_empty() {
-        return endpoint.to_string();
+    if provider_id(settings) == "vercel" {
+        return GATEWAY_ENDPOINT.into();
     }
-    match provider_id(settings) {
-        "openai" => OPENAI_ENDPOINT.into(),
-        "claude" => CLAUDE_ENDPOINT.into(),
-        "local" => LOCAL_ENDPOINT.into(),
-        _ => String::new(),
+    let endpoint = settings.ai_providers.local.endpoint.trim();
+    if endpoint.is_empty() {
+        LOCAL_ENDPOINT.into()
+    } else {
+        endpoint.to_string()
     }
 }
 
@@ -84,11 +87,8 @@ pub fn model_of(settings: &settings::BrowserSettings, override_model: &str) -> S
 pub fn available(app: &AppHandle, settings: &settings::BrowserSettings) -> bool {
     let provider = provider_id(settings);
     let endpoint = endpoint_of(settings);
-    if endpoint.is_empty() {
-        return false;
-    }
-    if provider == "local" || (provider == "custom" && localhost_endpoint(&endpoint)) {
-        return true;
+    if provider == "local" {
+        return localhost_endpoint(&endpoint);
     }
     match secrets::resolve(app, provider) {
         Ok(Some(key)) => !key.trim().is_empty(),
@@ -110,20 +110,6 @@ pub fn openai_body(model: &str, system: &str, user: &str, json_only: bool) -> Va
     body
 }
 
-pub fn anthropic_body(model: &str, system: &str, user: &str, json_only: bool) -> Value {
-    let system = if json_only {
-        format!("{system}\n\nReply with one JSON object only.")
-    } else {
-        system.to_string()
-    };
-    json!({
-        "model": model,
-        "max_tokens": ANTHROPIC_MAX_TOKENS,
-        "system": system,
-        "messages": [{ "role": "user", "content": user }]
-    })
-}
-
 pub fn openai_text(value: &Value) -> Option<String> {
     value
         .pointer("/choices/0/message/content")
@@ -133,254 +119,81 @@ pub fn openai_text(value: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
-pub fn anthropic_text(value: &Value) -> Option<String> {
-    let blocks = value.get("content")?.as_array()?;
-    let mut out = String::new();
-    for block in blocks {
-        if block.get("type").and_then(|item| item.as_str()) != Some("text") {
-            continue;
-        }
-        let Some(text) = block.get("text").and_then(|item| item.as_str()) else {
-            continue;
-        };
-        if !out.is_empty() && !out.ends_with('\n') {
-            out.push('\n');
-        }
-        out.push_str(text);
-    }
-    let trimmed = out.trim();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed.to_string())
-    }
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayModel {
+    id: String,
+    name: String,
+    provider: String,
+    kind: String,
+    supported: bool,
+    no_training: String,
+    zdr: String,
+    regions: Vec<String>,
+    tags: Vec<String>,
 }
 
-pub fn model_ids(body: &str) -> Vec<String> {
-    let mut ids: Vec<String> = model_entries(body).into_iter().map(|(id, _)| id).collect();
-    ids.sort();
-    ids
+fn gateway_supported(id: &str, kind: &str) -> bool {
+    let id = id.to_ascii_lowercase();
+    kind == "language" && !id.contains("healthcare") && !id.ends_with("-batch")
 }
 
-/// Model id and a recency rank. OpenAI sends `created` as unix seconds. Claude sends `created_at`.
-fn model_entries(body: &str) -> Vec<(String, i64)> {
-    let Ok(value) = serde_json::from_str::<Value>(body) else {
-        return Vec::new();
-    };
-    let Some(items) = value
-        .get("data")
-        .and_then(|item| item.as_array())
-        .or_else(|| value.get("models").and_then(|item| item.as_array()))
-    else {
-        return Vec::new();
-    };
-    let mut entries = Vec::new();
+/// Public discovery needs no account or key, even before validation.
+pub fn gateway_catalog() -> Result<Vec<GatewayModel>, String> {
+    let body = get_text(&models_url(GATEWAY_ENDPOINT), GATEWAY_ENDPOINT, "", Duration::from_secs(20))?;
+    parse_gateway_catalog(&body)
+}
+
+fn parse_gateway_catalog(body: &str) -> Result<Vec<GatewayModel>, String> {
+    let invalid = "Gateway did not return a model catalog.";
+    let value: Value = serde_json::from_str(body).map_err(|_| invalid)?;
+    let items = value["data"].as_array().ok_or(invalid)?;
+    let mut models = std::collections::BTreeMap::new();
     for item in items {
-        let id = item
-            .get("id")
-            .and_then(|item| item.as_str())
-            .or_else(|| item.get("name").and_then(|item| item.as_str()))
-            .unwrap_or("")
-            .trim();
-        if id.is_empty() || entries.iter().any(|(kept, _): &(String, i64)| kept == id) {
+        let field = |key: &str| item[key].as_str().unwrap_or_default().trim();
+        let strings = |key: &str| item[key].as_array().into_iter().flatten()
+            .filter_map(Value::as_str).map(String::from).collect();
+        let id = field("id");
+        if id.is_empty() {
             continue;
         }
-        entries.push((id.to_string(), created_rank(item)));
-        if entries.len() >= 2_000 {
-            break;
-        }
-    }
-    entries
-}
-
-fn created_rank(item: &Value) -> i64 {
-    if let Some(created) = item.get("created").and_then(|value| value.as_i64()) {
-        return created;
-    }
-    item.get("created_at")
-        .and_then(|value| value.as_str())
-        .map(date_rank)
-        .unwrap_or(0)
-}
-
-/// `2026-09-01T00:00:00Z` becomes `20260901`, which sorts in the same order as the calendar.
-fn date_rank(text: &str) -> i64 {
-    let bytes = text.as_bytes();
-    if bytes.len() >= 10 && bytes[4] == b'-' && bytes[7] == b'-' {
-        let year: i64 = text[0..4].parse().unwrap_or(0);
-        let month: i64 = text[5..7].parse().unwrap_or(0);
-        let day: i64 = text[8..10].parse().unwrap_or(0);
-        return year * 10_000 + month * 100 + day;
-    }
-    0
-}
-
-struct ModelPage {
-    ids: Vec<String>,
-    has_more: bool,
-    last_id: Option<String>,
-}
-
-fn model_page(body: &str) -> ModelPage {
-    let Ok(value) = serde_json::from_str::<Value>(body) else {
-        return ModelPage {
-            ids: Vec::new(),
-            has_more: false,
-            last_id: None,
-        };
-    };
-    let has_more = value
-        .get("has_more")
-        .and_then(|item| item.as_bool())
-        .unwrap_or(false);
-    let last_id = value
-        .get("last_id")
-        .and_then(|item| item.as_str())
-        .map(str::trim)
-        .filter(|id| page_cursor(id))
-        .map(str::to_string);
-    ModelPage {
-        ids: model_ids(body),
-        has_more,
-        last_id,
-    }
-}
-
-fn page_cursor(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 200
-        && id
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
-}
-
-fn claude_models_url(endpoint: &str, after_id: Option<&str>) -> String {
-    let base = models_url(endpoint);
-    match after_id {
-        Some(id) if page_cursor(id) => format!("{base}?limit=100&after_id={id}"),
-        _ => format!("{base}?limit=100"),
-    }
-}
-
-/// Chat models that return text. OpenAI's list also includes image, audio, and embedding models.
-fn text_chat_model(provider: &str, id: &str) -> bool {
-    let id = id.trim();
-    if id.is_empty() {
-        return false;
-    }
-    match provider {
-        "openai" => openai_text_model(&id.to_ascii_lowercase()),
-        "claude" => {
-            let id = id.to_ascii_lowercase();
-            id.starts_with("claude-") && !id.contains("embed")
-        }
-        _ => true,
-    }
-}
-
-fn openai_text_model(id: &str) -> bool {
-    let base = id
-        .strip_prefix("ft:")
-        .and_then(|rest| rest.split(':').next())
-        .unwrap_or(id);
-    if base.is_empty() || openai_non_text(id) || openai_non_text(base) || base.contains("instruct")
-    {
-        return false;
-    }
-    base.starts_with("gpt-") || base.starts_with("chatgpt-") || reasoning_model(base)
-}
-
-fn openai_non_text(id: &str) -> bool {
-    const MARKERS: &[&str] = &[
-        "embedding",
-        "whisper",
-        "tts",
-        "dall-e",
-        "dalle",
-        "moderation",
-        "realtime",
-        "audio",
-        "transcribe",
-        "image",
-        "sora",
-        "davinci",
-        "babbage",
-        "computer-use",
-    ];
-    /// Whole id segments, so `gpt-live-1` is skipped without matching inside other words.
-    const SEGMENTS: &[&str] = &["live", "voice", "speech"];
-    MARKERS.iter().any(|marker| id.contains(marker))
-        || id
-            .split(['-', '.', ':', '_'])
-            .any(|segment| SEGMENTS.contains(&segment))
-}
-
-const RECENT_TEXT_MODELS: usize = 6;
-
-/// The six newest general text models. Dated snapshots collapse onto their undated id.
-fn recent_text_models(entries: &[(String, i64)]) -> Vec<String> {
-    struct Pick {
-        id: String,
-        dated: bool,
-        id_created: i64,
-        family_created: i64,
-    }
-    let mut picks: Vec<Pick> = Vec::new();
-    for (id, created) in entries {
-        if id.starts_with("ft:") || !general_text_model(id) {
-            continue;
-        }
-        let dated = dated_snapshot(id);
-        let family = model_family(id);
-        if let Some(pick) = picks
-            .iter_mut()
-            .find(|pick| model_family(&pick.id) == family)
-        {
-            pick.family_created = pick.family_created.max(*created);
-            let replace = match (pick.dated, dated) {
-                (true, false) => true,
-                (false, true) => false,
-                _ => *created >= pick.id_created,
-            };
-            if replace {
-                pick.id = id.clone();
-                pick.dated = dated;
-                pick.id_created = *created;
-            }
-            continue;
-        }
-        picks.push(Pick {
-            id: id.clone(),
-            dated,
-            id_created: *created,
-            family_created: *created,
+        let kind = item["type"].as_str().unwrap_or("language");
+        let provider = item["owned_by"].as_str().unwrap_or_else(|| id.split('/').next().unwrap_or(id));
+        models.insert(id, GatewayModel {
+            id: id.into(),
+            name: field("name").into(),
+            provider: provider.into(),
+            kind: kind.into(),
+            supported: gateway_supported(id, kind),
+            no_training: field("no_training").into(),
+            zdr: field("zdr").into(),
+            regions: strings("regions"),
+            tags: strings("tags"),
         });
     }
-    picks.sort_by(|left, right| {
-        right
-            .family_created
-            .cmp(&left.family_created)
-            .then_with(|| left.id.cmp(&right.id))
-    });
-    picks
-        .into_iter()
-        .take(RECENT_TEXT_MODELS)
-        .map(|pick| pick.id)
-        .collect()
+    Ok(models.into_values().collect())
 }
 
-/// Text chat models, without specialty variants such as cyber, healthcare, or image models.
-fn general_text_model(id: &str) -> bool {
-    let id = id.trim();
-    if id.is_empty() {
-        return false;
+/// Keep full Gateway IDs for requests. Local servers may use Ollama's models/name format.
+fn model_ids(provider: &str, body: &str) -> Result<Vec<String>, String> {
+    let invalid = "The server did not return a model list.";
+    let value: Value = serde_json::from_str(body).map_err(|_| invalid)?;
+    let items = value.get("data").or_else(|| value.get("models"))
+        .and_then(Value::as_array).ok_or(invalid)?;
+    let mut ids = std::collections::BTreeSet::new();
+    for item in items {
+        let id = item.get("id").or_else(|| item.get("name"))
+            .and_then(Value::as_str).unwrap_or_default().trim();
+        let supported = if provider == "vercel" {
+            gateway_supported(id, item["type"].as_str().unwrap_or("language"))
+        } else {
+            !id.to_ascii_lowercase().contains("healthcare")
+        };
+        if !id.is_empty() && supported {
+            ids.insert(id.to_string());
+        }
     }
-    let lower = id.to_ascii_lowercase();
-    if !text_chat_model("openai", &lower) && !text_chat_model("claude", &lower) {
-        return false;
-    }
-    const SKIP: &[&str] = &["cyber", "rosalind", "legal", "search", "healthcare"];
-    !SKIP.iter().any(|marker| lower.contains(marker))
+    Ok(ids.into_iter().take(2_000).collect())
 }
 
 fn model_family(id: &str) -> &str {
@@ -422,13 +235,19 @@ fn iso_date_suffix(id: &str) -> bool {
 
 /// Models that accept a low / medium / high thinking effort.
 fn model_accepts_thinking(provider: &str, id: &str) -> bool {
-    let id = model_family(id).to_ascii_lowercase();
+    if provider != "vercel" {
+        return false;
+    }
+    let Some((vendor, model)) = id.split_once('/') else {
+        return false;
+    };
+    let id = model_family(model).to_ascii_lowercase();
     if id.contains("chat") {
         return false;
     }
-    match provider {
+    match vendor {
         "openai" => openai_thinking_model(&id),
-        "claude" => claude_thinking_model(&id),
+        "anthropic" => claude_thinking_model(&id),
         _ => false,
     }
 }
@@ -580,8 +399,6 @@ pub fn transport_error(endpoint: &str, message: &str) -> String {
 
 /// About four characters to a token. A screenshot counts as this many tokens.
 const IMAGE_TOKENS: u32 = 1_600;
-/// Claude thinking spends the reply budget before any answer is written.
-const THINKING_OUTPUT_FLOOR: u64 = 8_192;
 
 fn text_tokens(text: &str) -> u32 {
     let chars = text.chars().count();
@@ -758,7 +575,7 @@ fn fit_messages(system: &str, messages: &mut [ChatMessage], budget: u32) -> Stri
 
 /// Writes the reply cap. Newer OpenAI models reject `max_tokens`.
 fn apply_output_limit(provider: &str, model: &str, max_output: u32, body: &mut Value) {
-    if provider == "openai" && uses_max_completion_tokens(model) {
+    if provider == "vercel" && model.strip_prefix("openai/").is_some_and(uses_max_completion_tokens) {
         if let Some(object) = body.as_object_mut() {
             object.remove("max_tokens");
         }
@@ -809,34 +626,20 @@ pub fn complete(
         return Err("Set a model in Settings, under AI.".into());
     }
     let key = request_key(app, provider, &endpoint)?;
-    let url = if provider == "claude" {
-        messages_url(&endpoint)
-    } else {
-        chat_url(&endpoint)
-    };
+    let url = chat_url(&endpoint);
     if !key.is_empty() && url.contains(&key) {
         return Err("Couldn't reach the assistant.".into());
     }
     let (system, user) = fit_prompt(system, user, input_budget(current));
-    let mut body = if provider == "claude" {
-        anthropic_body(&model, &system, &user, json_only)
-    } else {
-        openai_body(&model, &system, &user, json_only)
-    };
+    let mut body = openai_body(&model, &system, &user, json_only);
     apply_output_limit(provider, &model, output_budget(current), &mut body);
     attach_thinking(provider, &model, &slot_thinking(current), &mut body);
-    let text = send(provider, &url, &endpoint, &key, &body, timeout)?;
+    let text = send(&url, &endpoint, &key, &body, timeout)?;
     let value: Value =
         serde_json::from_str(&text).map_err(|_| "The assistant returned nothing.".to_string())?;
-    let reply = if provider == "claude" {
-        anthropic_text(&value)
-    } else {
-        openai_text(&value)
-    };
+    let reply = openai_text(&value);
     reply.ok_or_else(|| "The assistant returned nothing.".to_string())
 }
-
-const TOOL_MAX_TOKENS: u32 = 4096;
 
 /// One piece of a chat message. Images are base64 without the `data:` prefix.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -863,8 +666,8 @@ pub enum ChatMessage {
 /// A tool the model may call. `parameters` is a JSON Schema object.
 #[derive(Debug, Clone)]
 pub struct ToolSpec {
-    pub name: &'static str,
-    pub description: &'static str,
+    pub name: String,
+    pub description: String,
     pub parameters: Value,
 }
 
@@ -900,16 +703,6 @@ fn openai_usage(value: &Value) -> Usage {
             .get("completion_tokens")
             .and_then(Value::as_u64)
             .unwrap_or(0),
-    }
-}
-
-fn anthropic_usage(usage: &Value) -> Usage {
-    let count = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
-    Usage {
-        input: count("input_tokens")
-            + count("cache_read_input_tokens")
-            + count("cache_creation_input_tokens"),
-        output: count("output_tokens"),
     }
 }
 
@@ -1015,85 +808,6 @@ pub fn openai_tools_body(
     })
 }
 
-fn anthropic_parts(parts: &[ChatPart]) -> Vec<Value> {
-    parts
-        .iter()
-        .map(|part| match part {
-            ChatPart::Text(text) => json!({ "type": "text", "text": text }),
-            ChatPart::Image { media_type, data } => json!({
-                "type": "image",
-                "source": { "type": "base64", "media_type": media_type, "data": data }
-            }),
-        })
-        .collect()
-}
-
-pub fn anthropic_tools_body(
-    model: &str,
-    system: &str,
-    messages: &[ChatMessage],
-    tools: &[ToolSpec],
-) -> Value {
-    let mut out: Vec<Value> = Vec::new();
-    let mut push = |role: &str, blocks: Vec<Value>| {
-        if blocks.is_empty() {
-            return;
-        }
-        // Claude rejects two user turns in a row, so tool results and notes share one.
-        if let Some(last) = out.last_mut()
-            && last["role"] == role
-            && let Some(content) = last["content"].as_array_mut()
-        {
-            content.extend(blocks);
-            return;
-        }
-        out.push(json!({ "role": role, "content": blocks }));
-    };
-    for message in messages {
-        match message {
-            ChatMessage::User(parts) => push("user", anthropic_parts(parts)),
-            ChatMessage::ToolResult { call_id, parts } => {
-                let mut content = anthropic_parts(parts);
-                if content.is_empty() {
-                    content.push(json!({ "type": "text", "text": "Done." }));
-                }
-                push(
-                    "user",
-                    vec![
-                        json!({ "type": "tool_result", "tool_use_id": call_id, "content": content }),
-                    ],
-                );
-            }
-            ChatMessage::Assistant { text, calls } => {
-                let mut blocks = Vec::new();
-                if !text.trim().is_empty() {
-                    blocks.push(json!({ "type": "text", "text": text }));
-                }
-                for call in calls {
-                    blocks.push(json!({
-                        "type": "tool_use",
-                        "id": call.id,
-                        "name": call.name,
-                        "input": if call.arguments.is_object() { call.arguments.clone() } else { json!({}) },
-                    }));
-                }
-                push("assistant", blocks);
-            }
-        }
-    }
-    json!({
-        "model": model,
-        "max_tokens": TOOL_MAX_TOKENS,
-        "system": system,
-        "messages": out,
-        "tools": tools.iter().map(|tool| json!({
-            "name": tool.name,
-            "description": tool.description,
-            "input_schema": tool.parameters,
-        })).collect::<Vec<_>>(),
-    })
-}
-
 fn parse_arguments(raw: &Value) -> Value {
     match raw {
         Value::String(text) if text.trim().is_empty() => json!({}),
@@ -1148,56 +862,7 @@ pub fn openai_tool_reply(value: &Value) -> ToolReply {
     }
 }
 
-pub fn anthropic_tool_reply(value: &Value) -> ToolReply {
-    let mut reply = ToolReply {
-        usage: anthropic_usage(value.get("usage").unwrap_or(&Value::Null)),
-        ..ToolReply::default()
-    };
-    let Some(blocks) = value.get("content").and_then(Value::as_array) else {
-        return reply;
-    };
-    for block in blocks {
-        match block.get("type").and_then(Value::as_str) {
-            Some("text") => {
-                if let Some(text) = block.get("text").and_then(Value::as_str) {
-                    if !reply.text.is_empty() {
-                        reply.text.push('\n');
-                    }
-                    reply.text.push_str(text.trim());
-                }
-            }
-            Some("tool_use") => {
-                let id = block
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
-                let name = block
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
-                if name.is_empty() {
-                    continue;
-                }
-                reply.calls.push(ToolCall {
-                    id: if id.is_empty() {
-                        format!("toolu_{}", reply.calls.len())
-                    } else {
-                        id
-                    },
-                    name,
-                    arguments: parse_arguments(block.get("input").unwrap_or(&Value::Null)),
-                });
-            }
-            _ => {}
-        }
-    }
-    reply
-}
-
 struct ToolRequest {
-    provider: &'static str,
     url: String,
     endpoint: String,
     key: String,
@@ -1222,25 +887,16 @@ fn tool_request(
         return Err("Set a model in Settings, under AI.".into());
     }
     let key = request_key(app, provider, &endpoint)?;
-    let url = if provider == "claude" {
-        messages_url(&endpoint)
-    } else {
-        chat_url(&endpoint)
-    };
+    let url = chat_url(&endpoint);
     if !key.is_empty() && url.contains(&key) {
         return Err("Couldn't reach the assistant.".into());
     }
     let mut messages = messages.to_vec();
     let system = fit_messages(system, &mut messages, input_budget(current));
-    let mut body = if provider == "claude" {
-        anthropic_tools_body(&model, &system, &messages, tools)
-    } else {
-        openai_tools_body(&model, &system, &messages, tools)
-    };
+    let mut body = openai_tools_body(&model, &system, &messages, tools);
     apply_output_limit(provider, &model, output_budget(current), &mut body);
     attach_tool_thinking(provider, &model, &slot_thinking(current), &mut body);
     Ok(ToolRequest {
-        provider,
         url,
         endpoint,
         key,
@@ -1260,7 +916,6 @@ pub fn complete_tools(
 ) -> Result<ToolReply, String> {
     let request = tool_request(app, current, model, system, messages, tools)?;
     let text = send(
-        request.provider,
         &request.url,
         &request.endpoint,
         &request.key,
@@ -1269,11 +924,7 @@ pub fn complete_tools(
     )?;
     let value: Value =
         serde_json::from_str(&text).map_err(|_| "The assistant returned nothing.".to_string())?;
-    let reply = if request.provider == "claude" {
-        anthropic_tool_reply(&value)
-    } else {
-        openai_tool_reply(&value)
-    };
+    let reply = openai_tool_reply(&value);
     if reply.text.is_empty() && reply.calls.is_empty() {
         return Err("The assistant returned nothing.".into());
     }
@@ -1316,11 +967,9 @@ pub fn complete_tools_stream(
         return complete_tools(app, current, model, system, messages, tools, timeout);
     }
     request.body["stream"] = json!(true);
-    if request.provider != "claude" {
-        request.body["stream_options"] = json!({ "include_usage": true });
-    }
+    request.body["stream_options"] = json!({ "include_usage": true });
     let Some(response) = post_chat(
-        request.provider, &request.url, &request.endpoint, &request.key, &request.body, timeout, true,
+        &request.url, &request.endpoint, &request.key, &request.body, timeout, true,
     )? else {
         if let Ok(mut skip) = no_stream().lock() {
             skip.insert(request.endpoint.clone());
@@ -1334,22 +983,14 @@ pub fn complete_tools_stream(
         let text = read_body(response)?;
         let value: Value = serde_json::from_str(&text)
             .map_err(|_| "The assistant returned nothing.".to_string())?;
-        let reply = if request.provider == "claude" {
-            anthropic_tool_reply(&value)
-        } else {
-            openai_tool_reply(&value)
-        };
+        let reply = openai_tool_reply(&value);
         if !reply.text.is_empty() {
             on_delta(StreamPiece::Text, &reply.text);
         }
         return non_empty(reply);
     }
     let reader = std::io::BufReader::new(response.into_reader().take(4_000_000));
-    let reply = if request.provider == "claude" {
-        read_anthropic_stream(reader, on_delta)?
-    } else {
-        read_openai_stream(reader, on_delta)?
-    };
+    let reply = read_openai_stream(reader, on_delta)?;
     non_empty(reply)
 }
 
@@ -1486,97 +1127,6 @@ fn read_openai_stream(
     })
 }
 
-fn read_anthropic_stream(
-    reader: impl std::io::BufRead,
-    on_delta: &mut dyn FnMut(StreamPiece, &str) -> bool,
-) -> Result<ToolReply, String> {
-    let mut text = String::new();
-    let mut thinking = String::new();
-    // Content blocks by index: tool calls collect their JSON input in pieces.
-    let mut blocks: Vec<Option<PartialCall>> = Vec::new();
-    let mut usage = Usage::default();
-    stream_events(reader, |value| {
-        let kind = value.get("type").and_then(Value::as_str).unwrap_or("");
-        let index = value.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
-        match kind {
-            "message_start" => {
-                if let Some(start) = value.pointer("/message/usage") {
-                    usage = anthropic_usage(start);
-                }
-            }
-            "content_block_start" => {
-                if index > 64 {
-                    return Ok(true);
-                }
-                while blocks.len() <= index {
-                    blocks.push(None);
-                }
-                let block = value.get("content_block").unwrap_or(&Value::Null);
-                if block.get("type").and_then(Value::as_str) == Some("tool_use") {
-                    blocks[index] = Some(PartialCall {
-                        id: block
-                            .get("id")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_string(),
-                        name: block
-                            .get("name")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_string(),
-                        arguments: String::new(),
-                    });
-                } else if block.get("type").and_then(Value::as_str) == Some("text")
-                    && !text.is_empty()
-                {
-                    text.push('\n');
-                }
-            }
-            "content_block_delta" => {
-                let delta = value.get("delta").unwrap_or(&Value::Null);
-                match delta.get("type").and_then(Value::as_str) {
-                    Some("text_delta") => {
-                        text.push_str(delta.get("text").and_then(Value::as_str).unwrap_or(""));
-                        return Ok(on_delta(StreamPiece::Text, &text));
-                    }
-                    Some("thinking_delta") => {
-                        thinking
-                            .push_str(delta.get("thinking").and_then(Value::as_str).unwrap_or(""));
-                        return Ok(on_delta(StreamPiece::Thinking, &thinking));
-                    }
-                    Some("input_json_delta") => {
-                        if let Some(Some(call)) = blocks.get_mut(index) {
-                            call.arguments.push_str(
-                                delta
-                                    .get("partial_json")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or(""),
-                            );
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            "message_delta" => {
-                if let Some(output) = value
-                    .pointer("/usage/output_tokens")
-                    .and_then(Value::as_u64)
-                {
-                    usage.output = output;
-                }
-            }
-            "message_stop" => return Ok(false),
-            _ => {}
-        }
-        Ok(true)
-    })?;
-    Ok(ToolReply {
-        text: text.trim().to_string(),
-        calls: finish_calls(blocks.into_iter().flatten().collect(), "toolu_"),
-        usage,
-    })
-}
-
 /// A provider, model, and thinking effort to run one request against. Blank fields keep the saved setting.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
@@ -1594,7 +1144,11 @@ pub fn settings_with_target(
     let mut next = current.clone();
     let provider = target.provider.trim();
     if !provider.is_empty() {
-        next.ai_provider = provider.to_string();
+        next.ai_provider = if settings::AI_PROVIDER_IDS.contains(&provider) {
+            provider.to_string()
+        } else {
+            "local".into()
+        };
     }
     let model = target.model.trim();
     let thinking = target.thinking.trim();
@@ -1602,9 +1156,7 @@ pub fn settings_with_target(
         return next;
     }
     let slot = match provider_id(&next) {
-        "openai" => &mut next.ai_providers.openai,
-        "claude" => &mut next.ai_providers.claude,
-        "custom" => &mut next.ai_providers.custom,
+        "vercel" => &mut next.ai_providers.vercel,
         _ => &mut next.ai_providers.local,
     };
     if !model.is_empty() {
@@ -1622,6 +1174,9 @@ pub fn list_models(app: &AppHandle) -> Result<Vec<String>, String> {
 
 /// Models offered by `provider` (blank means the saved provider), using that provider's saved endpoint and key.
 pub fn list_models_for_provider(app: &AppHandle, provider: &str) -> Result<Vec<String>, String> {
+    if !provider.trim().is_empty() && !settings::AI_PROVIDER_IDS.contains(&provider.trim()) {
+        return Err("Unsupported AI provider.".into());
+    }
     let target = ModelTarget {
         provider: provider.to_string(),
         ..ModelTarget::default()
@@ -1640,48 +1195,12 @@ fn list_models_with(
         return Err("Set an assistant endpoint in Settings, under AI.".into());
     }
     let key = request_key(app, provider, &endpoint)?;
-    let mut entries = Vec::new();
-    let mut after: Option<String> = None;
-    for _ in 0..10 {
-        let url = if provider == "claude" {
-            claude_models_url(&endpoint, after.as_deref())
-        } else {
-            models_url(&endpoint)
-        };
-        if !key.is_empty() && url.contains(&key) {
-            return Err("Couldn't reach the assistant.".into());
-        }
-        let text = get_text(provider, &url, &endpoint, &key, Duration::from_secs(20))?;
-        let page = model_page(&text);
-        for (id, created) in model_entries(&text) {
-            if entries.iter().any(|(kept, _)| kept == &id) {
-                continue;
-            }
-            entries.push((id, created));
-            if entries.len() >= 2_000 {
-                break;
-            }
-        }
-        if provider != "claude" || !page.has_more || entries.len() >= 2_000 {
-            break;
-        }
-        let Some(next) = page.last_id.filter(|id| after.as_ref() != Some(id)) else {
-            break;
-        };
-        after = Some(next);
+    let url = models_url(&endpoint);
+    if !key.is_empty() && url.contains(&key) {
+        return Err("Couldn't reach the assistant.".into());
     }
-    if provider == "openai" || provider == "claude" {
-        return Ok(recent_text_models(&entries));
-    }
-    let mut ids: Vec<String> = entries
-        .into_iter()
-        .map(|(id, _)| id)
-        .filter(|id| {
-            text_chat_model(provider, id) && !id.to_ascii_lowercase().contains("healthcare")
-        })
-        .collect();
-    ids.sort();
-    Ok(ids)
+    let text = get_text(&url, &endpoint, &key, Duration::from_secs(20))?;
+    model_ids(provider, &text)
 }
 
 fn slot_thinking(current: &settings::BrowserSettings) -> String {
@@ -1693,14 +1212,6 @@ fn attach_thinking(provider: &str, model: &str, thinking: &str, body: &mut Value
     if !matches!(thinking, "low" | "medium" | "high") || !model_accepts_thinking(provider, model) {
         return;
     }
-    if provider == "claude" {
-        body["output_config"] = json!({ "effort": thinking });
-        let current = body["max_tokens"].as_u64().unwrap_or(0);
-        if current < THINKING_OUTPUT_FLOOR {
-            body["max_tokens"] = json!(THINKING_OUTPUT_FLOOR);
-        }
-        return;
-    }
     body["reasoning_effort"] = json!(thinking);
 }
 
@@ -1708,7 +1219,7 @@ fn attach_thinking(provider: &str, model: &str, thinking: &str, body: &mut Value
 /// `reasoning_effort` is `none`. The provider also fills in a higher default when the
 /// field is left out, so the value has to be sent.
 fn attach_tool_thinking(provider: &str, model: &str, thinking: &str, body: &mut Value) {
-    if provider != "claude" && chat_tools_require_reasoning_none(model) {
+    if chat_tools_require_reasoning_none(model) {
         body["reasoning_effort"] = json!("none");
         return;
     }
@@ -1748,13 +1259,56 @@ fn gpt_release(id: &str) -> Option<(u32, u32)> {
     Some((major, minor))
 }
 
-pub fn test_connection(app: &AppHandle) -> Result<(), String> {
-    let _ = list_models(app)?;
-    Ok(())
+// The model catalog is public. Check an authenticated endpoint without running inference.
+pub fn validate_gateway_key(key: &str) -> Result<(), String> {
+    let key = key.trim();
+    if key.is_empty() || key.len() > 512 || !key.bytes().all(|byte| byte.is_ascii_graphic()) {
+        return Err("Enter a valid Vercel AI Gateway API key.".into());
+    }
+    let request = ai_http()
+        .get(&format!("{GATEWAY_ENDPOINT}/credits"))
+        .timeout(Duration::from_secs(15));
+    match authorize(request, key).call() {
+        Ok(response) if response.status() == 200 => {
+            let body = read_body(response)?;
+            validate_gateway_response(&body)
+        }
+        Err(ureq::Error::Status(401 | 403, _)) => {
+            Err("Vercel AI Gateway rejected this key. Check the key and try again.".into())
+        }
+        Err(ureq::Error::Status(429, _)) => {
+            Err("Too many validation attempts. Try again in a minute.".into())
+        }
+        _ => Err("Could not validate the key with Vercel AI Gateway. Try again.".into()),
+    }
+}
+
+fn validate_gateway_response(body: &str) -> Result<(), String> {
+    let value: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    match &value["balance"] {
+        Value::Number(_) => Ok(()),
+        Value::String(balance) if !balance.trim().is_empty() => Ok(()),
+        _ => Err("Vercel AI Gateway returned an unexpected response.".into()),
+    }
+}
+
+pub fn test_connection(app: &AppHandle, provider: Option<&str>) -> Result<(), String> {
+    let current = settings::get(app);
+    match provider.unwrap_or_else(|| provider_id(&current)) {
+        "vercel" => {
+            let key = request_key(app, "vercel", GATEWAY_ENDPOINT)?;
+            validate_gateway_key(&key)
+        }
+        "local" => list_models_for_provider(app, "local").map(|_| ()),
+        _ => Err("Unsupported AI provider.".into()),
+    }
 }
 
 fn request_key(app: &AppHandle, provider: &str, endpoint: &str) -> Result<String, String> {
-    let optional = provider == "local" || (provider == "custom" && localhost_endpoint(endpoint));
+    if provider == "local" && !localhost_endpoint(endpoint) {
+        return Err("Local AI requires an HTTP or HTTPS URL on localhost or a loopback address.".into());
+    }
+    let optional = provider == "local";
     match secrets::resolve(app, provider) {
         Ok(Some(key)) => Ok(key),
         Ok(None) if optional => Ok(String::new()),
@@ -1764,21 +1318,24 @@ fn request_key(app: &AppHandle, provider: &str, endpoint: &str) -> Result<String
 }
 
 fn send(
-    provider: &str,
     url: &str,
     endpoint: &str,
     key: &str,
     body: &Value,
     timeout: Duration,
 ) -> Result<String, String> {
-    let response = post_chat(provider, url, endpoint, key, body, timeout, false)?
+    let response = post_chat(url, endpoint, key, body, timeout, false)?
         .ok_or_else(|| "Couldn't reach the assistant.".to_string())?;
     read_body(response)
 }
 
+// Neither Local AI nor the fixed Gateway endpoint may forward requests to another host.
+fn ai_http() -> ureq::Agent {
+    ureq::AgentBuilder::new().redirects(0).build()
+}
+
 // None signals that the caller should try a non-streaming request.
 fn post_chat(
-    provider: &str,
     url: &str,
     endpoint: &str,
     key: &str,
@@ -1790,18 +1347,19 @@ fn post_chat(
     loop {
         let payload = serde_json::to_string(retry.as_ref().unwrap_or(body))
             .map_err(|_| "Couldn't reach the assistant.".to_string())?;
-        let mut http = ureq::post(url)
+        let mut http = ai_http().post(url)
             .timeout(timeout)
             .set("Content-Type", "application/json");
         if stream {
             http = http.set("Accept", "text/event-stream");
         }
-        match authorize(http, provider, key).send_string(&payload) {
+        match authorize(http, key).send_string(&payload) {
+            Ok(response) if response.status() >= 300 => return Err("AI redirects are disabled.".into()),
             Ok(response) => return Ok(Some(response)),
             Err(ureq::Error::Status(status, response)) => {
                 let error = error_body(response);
                 if matches!(status, 400 | 422) && error.contains("reasoning_effort") {
-                    if retry.is_none() && provider != "claude" {
+                    if retry.is_none() {
                         retry = retry_effort(body, &error);
                         if retry.is_some() {
                             continue;
@@ -1852,15 +1410,25 @@ fn retry_effort(body: &Value, error: &str) -> Option<Value> {
 }
 
 fn get_text(
-    provider: &str,
     url: &str,
     endpoint: &str,
     key: &str,
     timeout: Duration,
 ) -> Result<String, String> {
-    let mut request = ureq::get(url).timeout(timeout);
-    request = authorize(request, provider, key);
+    let mut request = ai_http().get(url).timeout(timeout);
+    request = authorize(request, key);
     match request.call() {
+        Ok(response) if response.status() >= 300 => Err("AI redirects are disabled.".into()),
+        // The full catalog includes descriptions and detailed pricing for every modality.
+        Ok(response) if endpoint == GATEWAY_ENDPOINT => {
+            let mut body = String::new();
+            response.into_reader().take(8_000_001).read_to_string(&mut body)
+                .map_err(|_| "Could not read the Gateway catalog.")?;
+            if body.len() > 8_000_000 {
+                return Err("The Gateway catalog exceeds 8 MB.".into());
+            }
+            Ok(body)
+        }
         Ok(response) => read_body(response),
         Err(ureq::Error::Status(status, response)) => {
             Err(http_error(status, endpoint, &error_body(response)))
@@ -1878,18 +1446,12 @@ fn error_body(response: ureq::Response) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-fn authorize(request: ureq::Request, provider: &str, key: &str) -> ureq::Request {
+fn authorize(request: ureq::Request, key: &str) -> ureq::Request {
     let key = key.trim();
     if key.is_empty() {
         return request;
     }
-    if provider == "claude" {
-        request
-            .set("x-api-key", key)
-            .set("anthropic-version", ANTHROPIC_VERSION)
-    } else {
-        request.set("Authorization", &format!("Bearer {key}"))
-    }
+    request.set("Authorization", &format!("Bearer {key}"))
 }
 
 fn read_body(response: ureq::Response) -> Result<String, String> {
@@ -1905,14 +1467,11 @@ fn read_body(response: ureq::Response) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        ChatMessage, ChatPart, ModelTarget, ToolCall, ToolSpec, Usage, anthropic_body,
-        anthropic_text, anthropic_tool_reply, anthropic_tools_body, apply_output_limit,
+        ChatMessage, ChatPart, ModelTarget, ToolCall, ToolSpec, Usage, apply_output_limit,
         attach_thinking, attach_tool_thinking, chat_tokens, chat_tools_require_reasoning_none,
-        chat_url, claude_models_url, fit_messages, fit_prompt, general_text_model, http_error,
-        messages_url, model_accepts_thinking, model_ids, model_page, models_url, openai_body,
-        openai_text, openai_tool_reply, openai_tools_body, read_anthropic_stream,
-        read_openai_stream, recent_text_models, settings, settings_with_target, text_chat_model,
-        text_tokens, transport_error,
+        chat_url, fit_messages, fit_prompt, http_error, model_accepts_thinking, model_ids,
+        models_url, openai_body, openai_text, openai_tool_reply, openai_tools_body,
+        read_openai_stream, settings, settings_with_target, text_tokens, transport_error,
     };
 
     fn tool_history() -> (Vec<ChatMessage>, Vec<ToolSpec>) {
@@ -1939,8 +1498,8 @@ mod tests {
             ChatMessage::User(vec![ChatPart::Text("Page now:".into())]),
         ];
         let tools = vec![ToolSpec {
-            name: "click",
-            description: "Click",
+            name: "click".into(),
+            description: "Click".into(),
             parameters: serde_json::json!({ "type": "object", "properties": {} }),
         }];
         (messages, tools)
@@ -1965,20 +1524,6 @@ mod tests {
     }
 
     #[test]
-    fn anthropic_tool_bodies_merge_user_turns() {
-        let (messages, tools) = tool_history();
-        let body = anthropic_tools_body("claude-sonnet-5-5", "sys", &messages, &tools);
-        let list = body["messages"].as_array().unwrap();
-        assert_eq!(list.len(), 3);
-        assert_eq!(list[1]["content"][1]["type"], "tool_use");
-        assert_eq!(list[2]["role"], "user");
-        assert_eq!(list[2]["content"][0]["type"], "tool_result");
-        assert_eq!(list[2]["content"][0]["content"][1]["type"], "image");
-        assert_eq!(list[2]["content"][1]["text"], "Page now:");
-        assert_eq!(body["tools"][0]["input_schema"]["type"], "object");
-    }
-
-    #[test]
     fn tool_replies_parse_for_both_providers() {
         let openai = serde_json::json!({ "choices": [{ "message": {
             "content": null,
@@ -1987,47 +1532,15 @@ mod tests {
         let reply = openai_tool_reply(&openai);
         assert_eq!(reply.calls[0].name, "type");
         assert_eq!(reply.calls[0].arguments["text"], "hi");
-        let claude = serde_json::json!({ "content": [
-            { "type": "text", "text": "Typing" },
-            { "type": "tool_use", "id": "t1", "name": "type", "input": { "text": "hi" } }
-        ] });
-        let reply = anthropic_tool_reply(&claude);
-        assert_eq!(reply.text, "Typing");
-        assert_eq!(reply.calls[0].id, "t1");
     }
 
     #[test]
-    fn openai_and_anthropic_bodies_match_each_provider() {
+    fn chat_completion_body_and_reply() {
         let openai = openai_body("gpt-4o-mini", "Be brief.", "Hello", true);
         assert_eq!(openai["model"], "gpt-4o-mini");
         assert_eq!(openai["messages"][0]["role"], "system");
         assert_eq!(openai["messages"][1]["content"], "Hello");
         assert_eq!(openai["response_format"]["type"], "json_object");
-
-        let claude = anthropic_body("claude-3-5-haiku-latest", "Be brief.", "Hello", true);
-        assert_eq!(claude["model"], "claude-3-5-haiku-latest");
-        assert_eq!(claude["max_tokens"], 1024);
-        assert!(claude["system"].as_str().unwrap().contains("Be brief."));
-        assert!(
-            claude["system"]
-                .as_str()
-                .unwrap()
-                .contains("one JSON object only")
-        );
-        assert!(claude.get("messages").unwrap()[0].get("content").is_some());
-        assert!(claude.get("response_format").is_none());
-    }
-
-    #[test]
-    fn anthropic_content_blocks_are_joined() {
-        let value = serde_json::json!({
-            "content": [
-                { "type": "text", "text": "Hello " },
-                { "type": "tool_use", "text": "skip" },
-                { "type": "text", "text": "world" }
-            ]
-        });
-        assert_eq!(anthropic_text(&value).as_deref(), Some("Hello \nworld"));
         let openai = serde_json::json!({
             "choices": [{ "message": { "content": "  ok  " } }]
         });
@@ -2037,18 +1550,11 @@ mod tests {
     #[test]
     fn request_urls_never_include_a_key() {
         let key = "sk-test-secret";
-        let chat = chat_url("https://api.openai.com/v1/");
-        let models = models_url("https://api.anthropic.com/v1");
-        let messages = messages_url("http://127.0.0.1:11434/v1");
-        let page = claude_models_url("https://api.anthropic.com/v1", Some("claude-sonnet-4-5"));
-        assert_eq!(chat, "https://api.openai.com/v1/chat/completions");
-        assert_eq!(models, "https://api.anthropic.com/v1/models");
-        assert_eq!(messages, "http://127.0.0.1:11434/v1/messages");
-        assert_eq!(
-            page,
-            "https://api.anthropic.com/v1/models?limit=100&after_id=claude-sonnet-4-5"
-        );
-        for url in [chat, models, messages, page] {
+        let chat = chat_url(super::GATEWAY_ENDPOINT);
+        let models = models_url(super::GATEWAY_ENDPOINT);
+        assert_eq!(chat, "https://ai-gateway.vercel.sh/v1/chat/completions");
+        assert_eq!(models, "https://ai-gateway.vercel.sh/v1/models");
+        for url in [chat, models] {
             assert!(!url.contains(key));
             assert!(!url.contains("Bearer"));
         }
@@ -2118,95 +1624,59 @@ mod tests {
     }
 
     #[test]
-    fn model_lists_keep_ids_only() {
-        let ids = model_ids(r#"{"data":[{"id":"b"},{"id":"a"},{"id":"b"}]}"#);
-        assert_eq!(ids, vec!["a".to_string(), "b".to_string()]);
-        let page = model_page(
-            r#"{"data":[{"id":"claude-sonnet-4-5"}],"has_more":true,"last_id":"claude-sonnet-4-5"}"#,
-        );
-        assert_eq!(page.ids, vec!["claude-sonnet-4-5".to_string()]);
-        assert!(page.has_more);
-        assert_eq!(page.last_id.as_deref(), Some("claude-sonnet-4-5"));
-        assert!(
-            model_page(r#"{"has_more":true,"last_id":"bad id"}"#)
-                .last_id
-                .is_none()
-        );
+    fn model_lists_preserve_gateway_ids_and_local_names() {
+        let body = r#"{"data":[{"id":"openai/test","type":"language"},{"id":"google/test","type":"embedding"},{"id":"anthropic/test","type":"language"},{"id":"openai/test"}]}"#;
+        assert_eq!(model_ids("vercel", body).unwrap(), ["anthropic/test", "openai/test"]);
+        assert_eq!(model_ids("local", r#"{"models":[{"name":"llama:latest"}]}"#).unwrap(), ["llama:latest"]);
+        assert!(model_ids("local", "<html>").is_err());
     }
 
     #[test]
-    fn text_chat_models_skip_image_audio_and_embeddings() {
-        for id in [
-            "gpt-4o-mini",
-            "gpt-4.1",
-            "gpt-5",
-            "gpt-4o-2024-08-06",
-            "o1",
-            "o3-mini",
-            "o4-mini",
-            "chatgpt-4o-latest",
-            "ft:gpt-4o-mini:org:name:abc",
-        ] {
-            assert!(text_chat_model("openai", id), "{id}");
-        }
-        for id in [
-            "text-embedding-3-small",
-            "whisper-1",
-            "tts-1",
-            "dall-e-3",
-            "gpt-image-1",
-            "gpt-4o-mini-tts",
-            "gpt-4o-transcribe",
-            "gpt-4o-realtime-preview",
-            "gpt-4o-audio-preview",
-            "omni-moderation-latest",
-            "davinci-002",
-            "gpt-3.5-turbo-instruct",
-            "computer-use-preview",
-            "gpt-live-1",
-            "gpt-6-voice",
-        ] {
-            assert!(!text_chat_model("openai", id), "{id}");
-        }
-        assert!(text_chat_model("claude", "claude-sonnet-4-5"));
-        assert!(text_chat_model("claude", "claude-3-5-haiku-latest"));
-        assert!(!text_chat_model("claude", "embed-english"));
-        assert!(text_chat_model("local", "llama3.2"));
+    fn catalog_retains_unsupported_models_and_partial_coverage() {
+        let body = r#"{"data":[{"id":"a/b","type":"language","zdr":"some","no_training":"all","regions":["eu"],"tags":["vision"]},{"id":"a/image","type":"image"},{"id":"a/healthcare"},{"id":"a/image","type":"image"}]}"#;
+        let rows = super::parse_gateway_catalog(body).unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].provider, "a");
+        assert_eq!(rows[0].regions, ["eu"]);
+        assert_eq!(rows[0].tags, ["vision"]);
+        assert_eq!(rows[0].zdr, "some");
+        assert_eq!(rows[0].no_training, "all");
+        assert!(rows[0].supported && !rows[1].supported && !rows[2].supported);
+        assert_eq!(model_ids("vercel", body).unwrap(), ["a/b"]);
     }
 
     #[test]
-    fn recent_text_models_are_the_six_newest_families() {
-        let entries = vec![
-            ("gpt-4o-mini".into(), 1),
-            ("gpt-4o".into(), 2),
-            ("gpt-5-nano".into(), 3),
-            ("gpt-5-mini".into(), 4),
-            ("gpt-5".into(), 5),
-            ("gpt-5.4".into(), 6),
-            ("gpt-5.6-luna".into(), 7),
-            ("gpt-5.6-sol-20260901".into(), 8),
-            ("gpt-5.6-sol".into(), 8),
-            ("gpt-5.6-cyber".into(), 9),
-            ("gpt-healthcare".into(), 14),
-            ("text-embedding-3-small".into(), 10),
-            ("ft:gpt-5:org:name:abc".into(), 11),
-            ("claude-haiku-3-5".into(), 1),
-            ("claude-sonnet-5-5-20260928".into(), 12),
-        ];
-        let ids = recent_text_models(&entries);
-        assert!(!general_text_model("gpt-healthcare"));
-        assert!(general_text_model("gpt-5.6-sol"));
-        assert_eq!(
-            ids,
-            vec![
-                "claude-sonnet-5-5-20260928".to_string(),
-                "gpt-5.6-sol".to_string(),
-                "gpt-5.6-luna".to_string(),
-                "gpt-5.4".to_string(),
-                "gpt-5".to_string(),
-                "gpt-5-mini".to_string(),
-            ]
-        );
+    fn gateway_hides_only_batch_suffixes() {
+        let body = r#"{"data":[{"id":"a/model-BATCH"},{"id":"a/model-batch-preview"}]}"#;
+        let rows = super::parse_gateway_catalog(body).unwrap();
+        assert!(!rows[0].supported && rows[1].supported);
+        assert_eq!(model_ids("vercel", body).unwrap(), ["a/model-batch-preview"]);
+        assert_eq!(model_ids("local", body).unwrap(), ["a/model-BATCH", "a/model-batch-preview"]);
+    }
+
+    #[test]
+    fn gateway_validation_requires_an_account_response() {
+        assert!(super::validate_gateway_response(r#"{"balance":"0.00"}"#).is_ok());
+        assert!(super::validate_gateway_response(r#"{"balance":0}"#).is_ok());
+        for response in [r#"{"data":[]}"#, r#"{"error":"invalid"}"#, "<html>", "{}"] {
+            assert!(super::validate_gateway_response(response).is_err());
+        }
+        assert!(super::validate_gateway_key(" ").is_err());
+        assert!(super::validate_gateway_key("invalid\nheader").is_err());
+    }
+
+    #[test]
+    fn local_ai_only_accepts_loopback_servers() {
+        for url in ["http://localhost:1234/v1", "http://127.0.0.2", "https://[::1]/v1"] {
+            assert!(super::localhost_endpoint(url), "{url}");
+        }
+        for url in [
+            "https://localhost.example.org", "http://127.0.0.1.example.org",
+            "http://localhost@remote.example", "http://192.168.1.10",
+            "file://localhost/v1", "https://example.org/://localhost",
+        ] {
+            assert!(!super::localhost_endpoint(url), "{url}");
+        }
     }
 
     #[test]
@@ -2214,7 +1684,7 @@ mod tests {
         let (messages, tools) = tool_history();
         for model in ["gpt-6.3-astra", "openai/gpt-6.3-astra"] {
             let mut body = openai_tools_body(model, "sys", &messages, &tools);
-            attach_tool_thinking("openai", model, "high", &mut body);
+            attach_tool_thinking("vercel", model, "high", &mut body);
             assert_eq!(body["model"], model);
             assert_eq!(body["reasoning_effort"], "none");
         }
@@ -2245,38 +1715,27 @@ mod tests {
 
     #[test]
     fn thinking_is_sent_only_for_models_that_accept_it() {
-        assert!(model_accepts_thinking("openai", "gpt-5.6-sol"));
-        assert!(model_accepts_thinking("openai", "gpt-6-astra"));
-        assert!(model_accepts_thinking("openai", "o3-mini"));
-        assert!(!model_accepts_thinking("openai", "gpt-4o-mini"));
-        assert!(!model_accepts_thinking("openai", "gpt-5-chat-latest"));
-        assert!(model_accepts_thinking("claude", "claude-sonnet-5-5"));
-        assert!(model_accepts_thinking("claude", "claude-haiku-4-5"));
-        assert!(!model_accepts_thinking("claude", "claude-3-5-haiku-latest"));
+        assert!(model_accepts_thinking("vercel", "openai/gpt-5.6-sol"));
+        assert!(model_accepts_thinking("vercel", "openai/gpt-6-astra"));
+        assert!(model_accepts_thinking("vercel", "openai/o3-mini"));
+        assert!(!model_accepts_thinking("vercel", "openai/gpt-4o-mini"));
+        assert!(!model_accepts_thinking("vercel", "openai/gpt-5-chat-latest"));
+        assert!(model_accepts_thinking("vercel", "anthropic/claude-sonnet-5-5"));
+        assert!(model_accepts_thinking("vercel", "anthropic/claude-haiku-4-5"));
+        assert!(!model_accepts_thinking("vercel", "anthropic/claude-3-5-haiku-latest"));
         assert!(!model_accepts_thinking("local", "llama3.2"));
 
         let mut openai = openai_body("gpt-5.6-sol", "sys", "user", false);
-        attach_thinking("openai", "gpt-5.6-sol", "high", &mut openai);
+        attach_thinking("vercel", "openai/gpt-5.6-sol", "high", &mut openai);
         assert_eq!(openai["reasoning_effort"], "high");
 
         let mut skipped = openai_body("gpt-4o-mini", "sys", "user", false);
-        attach_thinking("openai", "gpt-4o-mini", "high", &mut skipped);
+        attach_thinking("vercel", "openai/gpt-4o-mini", "high", &mut skipped);
         assert!(skipped.get("reasoning_effort").is_none());
 
-        let mut claude = anthropic_body("claude-sonnet-5-5", "sys", "user", false);
-        attach_thinking("claude", "claude-sonnet-5-5", "low", &mut claude);
-        assert_eq!(claude["output_config"]["effort"], "low");
-        assert_eq!(claude["max_tokens"], 8192);
-
-        let mut untouched = anthropic_body("claude-sonnet-5-5", "sys", "user", false);
-        attach_thinking("claude", "claude-sonnet-5-5", "", &mut untouched);
-        assert!(untouched.get("output_config").is_none());
-        assert_eq!(untouched["max_tokens"], 1024);
-
-        let mut raised = anthropic_body("claude-sonnet-5-5", "sys", "user", false);
-        raised["max_tokens"] = serde_json::json!(16_000);
-        attach_thinking("claude", "claude-sonnet-5-5", "low", &mut raised);
-        assert_eq!(raised["max_tokens"], 16_000);
+        let mut claude = openai_body("anthropic/claude-sonnet-4-5", "sys", "user", false);
+        attach_thinking("vercel", "anthropic/claude-sonnet-4-5", "low", &mut claude);
+        assert_eq!(claude["reasoning_effort"], "low");
 
         assert!(chat_tools_require_reasoning_none("gpt-6-sol"));
         assert!(chat_tools_require_reasoning_none("gpt-6-sol-20261106"));
@@ -2290,13 +1749,13 @@ mod tests {
         assert!(!chat_tools_require_reasoning_none("o3-mini"));
 
         let mut tools = serde_json::json!({});
-        attach_tool_thinking("openai", "gpt-6-sol", "high", &mut tools);
+        attach_tool_thinking("vercel", "openai/gpt-6-sol", "high", &mut tools);
         assert_eq!(tools["reasoning_effort"], "none");
         let mut older = serde_json::json!({});
-        attach_tool_thinking("openai", "gpt-5", "high", &mut older);
+        attach_tool_thinking("vercel", "openai/gpt-5", "high", &mut older);
         assert_eq!(older["reasoning_effort"], "high");
         let mut plain = openai_body("gpt-6-sol", "sys", "user", false);
-        attach_thinking("openai", "gpt-6-sol", "high", &mut plain);
+        attach_thinking("vercel", "openai/gpt-6-sol", "high", &mut plain);
         assert_eq!(plain["reasoning_effort"], "high");
     }
 
@@ -2349,18 +1808,14 @@ mod tests {
         }
 
         let mut openai = openai_body("gpt-4o-mini", "sys", "user", false);
-        apply_output_limit("openai", "gpt-4o-mini", 512, &mut openai);
+        apply_output_limit("vercel", "openai/gpt-4o-mini", 512, &mut openai);
         assert_eq!(openai["max_tokens"], 512);
         assert!(openai.get("max_completion_tokens").is_none());
 
         let mut gpt5 = openai_body("gpt-5.4", "sys", "user", false);
-        apply_output_limit("openai", "gpt-5.4", 512, &mut gpt5);
+        apply_output_limit("vercel", "openai/gpt-5.4", 512, &mut gpt5);
         assert_eq!(gpt5["max_completion_tokens"], 512);
         assert!(gpt5.get("max_tokens").is_none());
-
-        let mut claude = anthropic_body("claude-sonnet-5-5", "sys", "user", false);
-        apply_output_limit("claude", "claude-sonnet-5-5", 2_048, &mut claude);
-        assert_eq!(claude["max_tokens"], 2_048);
 
         let mut local = openai_body("llama3.2", "sys", "user", false);
         apply_output_limit("local", "llama3.2", 1_024, &mut local);
@@ -2392,43 +1847,23 @@ data: [DONE]\n";
                 output: 3
             }
         );
-
-        let claude = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":20,\"output_tokens\":1}}}\n\n\
-data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n\
-data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Done\"}}\n\n\
-data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"done\"}}\n\n\
-data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"summary\\\":\"}}\n\n\
-data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\"ok\\\"}\"}}\n\n\
-data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":7}}\n\n\
-data: {\"type\":\"message_stop\"}\n";
-        let reply = read_anthropic_stream(claude.as_bytes(), &mut |_, _| true).unwrap();
-        assert_eq!(reply.text, "Done");
-        assert_eq!(reply.calls[0].id, "t1");
-        assert_eq!(reply.calls[0].arguments["summary"], "ok");
-        assert_eq!(
-            reply.usage,
-            Usage {
-                input: 20,
-                output: 7
-            }
-        );
     }
 
     #[test]
     fn settings_with_target_overrides_provider_without_mutating_source() {
         let mut source = settings::BrowserSettings::default();
-        source.ai_provider = "openai".into();
+        source.ai_provider = "local".into();
         let before = source.clone();
         let target = ModelTarget {
-            provider: "claude".into(),
-            model: "claude-test".into(),
+            provider: "vercel".into(),
+            model: "anthropic/claude-test".into(),
             thinking: "high".into(),
         };
         let next = settings_with_target(&source, &target);
-        assert_eq!(next.ai_provider, "claude");
-        assert_eq!(next.ai_providers.claude.model, "claude-test");
-        assert_eq!(next.ai_providers.claude.thinking, "high");
-        assert_eq!(next.ai_providers.openai, before.ai_providers.openai);
+        assert_eq!(next.ai_provider, "vercel");
+        assert_eq!(next.ai_providers.vercel.model, "anthropic/claude-test");
+        assert_eq!(next.ai_providers.vercel.thinking, "high");
+        assert_eq!(next.ai_providers.local, before.ai_providers.local);
         assert_eq!(source, before);
         let blank = settings_with_target(&source, &ModelTarget::default());
         assert_eq!(blank, source);
@@ -2439,8 +1874,8 @@ data: {\"type\":\"message_stop\"}\n";
                 ..ModelTarget::default()
             },
         );
-        assert_eq!(model_only.ai_provider, "openai");
-        assert_eq!(model_only.ai_providers.openai.model, "gpt-x");
+        assert_eq!(model_only.ai_provider, "local");
+        assert_eq!(model_only.ai_providers.local.model, "gpt-x");
     }
 
     #[test]

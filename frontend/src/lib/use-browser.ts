@@ -166,6 +166,7 @@ function windowSnapshot(snapshot: TabsSnapshot, label: string, loaded: boolean) 
   const groups = (snapshot.groups ?? []).filter((group) => group.window === label);
   return {
     ...snapshot,
+    allTabs: snapshot.tabs,
     tabs,
     windowTabs,
     activeId,

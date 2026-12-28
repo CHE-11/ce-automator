@@ -10,8 +10,10 @@ export function AiModelPicker({
   id,
   value,
   models,
+  disabledModels,
   loading,
   remote,
+  disabled = false,
   blankLabel,
   onChange,
   onRefresh,
@@ -20,19 +22,35 @@ export function AiModelPicker({
   id: string;
   value: string;
   models: string[];
+  disabledModels?: string[];
   loading: boolean;
   remote: boolean;
+  disabled?: boolean;
   blankLabel?: string;
   onChange: (value: string) => void;
   onRefresh: () => void;
   onFocus?: () => void;
 }) {
   const choices = useMemo(() => {
-    if (!value || models.includes(value)) {
-      return models;
-    }
-    return [value, ...models];
-  }, [models, value]);
+    const listed = !value || models.includes(value) ? models : [value, ...models];
+    if (!remote || !disabledModels?.length) return listed;
+    const hidden = new Set(disabledModels.map((id) => id.toLowerCase()));
+    return listed.filter((id) => !hidden.has(id.trim().toLowerCase()));
+  }, [models, value, remote, disabledModels]);
+
+  if (disabled) {
+    return (
+      <button
+        id={`${id}-input`}
+        type="button"
+        className={cn(inputClass, "cursor-not-allowed truncate text-left opacity-50")}
+        disabled
+        aria-describedby={`${id}-hint`}
+      >
+        {value || blankLabel || "Select a model"}
+      </button>
+    );
+  }
 
   if (!remote) {
     return (

@@ -237,7 +237,7 @@ export type SpeedTestResult = {
   at: number;
 };
 
-export type AiProviderId = "openai" | "claude" | "custom" | "local";
+export type AiProviderId = "vercel" | "local";
 
 export type AiProviderSlot = {
   endpoint: string;
@@ -247,6 +247,8 @@ export type AiProviderSlot = {
 };
 
 export type AiProviders = {
+  vercel: AiProviderSlot;
+  /** Inactive slots retained for settings compatibility. */
   openai: AiProviderSlot;
   claude: AiProviderSlot;
   custom: AiProviderSlot;
@@ -657,6 +659,7 @@ export type DownloadState = "inProgress" | "paused" | "completed" | "cancelled" 
 
 export type DownloadItem = {
   id: number;
+  agentRun?: { id: number; started: number };
   url: string;
   fileName: string;
   path: string;
@@ -968,6 +971,7 @@ export type BrowserSettings = {
   aiProvider: AiProviderId;
   /** Endpoint and model remembered for each provider. Keys are not included. */
   aiProviders: AiProviders;
+  disabledGatewayModels: string[];
   /** Restores the window and focuses the address bar. */
   summonHotkey: string;
   /** On battery, background tabs sleep sooner and the visible page stays near 30 frames a second. */
@@ -1091,9 +1095,9 @@ export type BrowserSettings = {
   agentSuggestions: string[];
   /** Hosts the agent will not read, screenshot, or answer about. Also blocked for automation. */
   aiBlockedSites: string[];
-  /** Tokens of prompt text sent to the model. Older text is shortened to fit. 256 to 1,000,000. Default 32768. */
+  /** Tokens of prompt text sent to the model. Older text is shortened to fit. 256 to 1,000,000. Default 128,000. */
   aiMaxInputTokens: number;
-  /** Tokens a reply may use. 64 to 128,000. Default 4096. On Claude, thinking raises a number under 8192. */
+  /** Tokens a reply may use. 64 to 128,000. Default 16,384. */
   aiMaxOutputTokens: number;
   /** Agent, recorded flows, schedules, and the MCP server. */
   automation: AutomationSettings;
@@ -1634,6 +1638,13 @@ export type StepFeedback = {
   at: number;
 };
 
+/** One in-memory viewport capture at the agent's screenshot resolution. */
+export type AgentTabFrame = {
+  dataUrl: string;
+  width: number;
+  height: number;
+};
+
 export type AgentPickedTarget = {
   id: string;
   mode: "element" | "list" | (string & {});
@@ -1760,6 +1771,8 @@ export type AuditEntry = {
   url: string;
   action: string;
   detail: string;
+  /** Present while the original Look screenshot is available in this session. */
+  imageId?: string;
 };
 
 export type ConsoleDiagnostic = {
@@ -1869,6 +1882,8 @@ export type AgentRun = {
   download: AgentNotice | null;
   /** The tab or window the last page action opened. */
   openedTab: AgentNotice | null;
+  /** Live tabs opened by this run or its page actions. */
+  openedTabIds?: number[];
   /** Latest desktop screenshot, as a small JPEG data URL. */
   screen: string | null;
   /** Title of the window in `screen`, when the shot is one window. */
@@ -2197,6 +2212,18 @@ export type AgentAccess = {
 };
 
 /** US dollars per million tokens. */
+export type GatewayModel = {
+  id: string;
+  name: string;
+  provider: string;
+  kind: string;
+  supported: boolean;
+  noTraining: string;
+  zdr: string;
+  regions: string[];
+  tags: string[];
+};
+
 export type ModelPrice = {
   input: number;
   output: number;
@@ -2247,6 +2274,30 @@ export type AgentDelta = {
 
 /** How a memory note is classified. Blank is uncategorized. */
 export type AgentMemoryCategory = "" | "preference" | "procedure" | "fact" | "correction" | "skill";
+
+/** A user-configured agent tool. Saved flows are referenced by ID. */
+export type AgentToolRecipe = {
+  name: string;
+  description: string;
+  enabled: boolean;
+  kind: "page" | "transform" | "flow";
+  operation: "markdown" | "text" | "links" | "table" | "unique" | "sort" | "filter" | "pretty_json" | "compact_json" | "run";
+  site: string;
+  selector: string;
+  exclude: string;
+  includeLinks: boolean;
+  includeImages: boolean;
+  includeTables: boolean;
+  flowId: string;
+  filter: string;
+};
+
+export type AgentToolTest = {
+  recipe: AgentToolRecipe;
+  tabId: number | null;
+  args: { input?: string; offset?: number; vars?: Record<string, string> };
+  confirmFlow: boolean;
+};
 
 /** A note the agent keeps across runs. */
 export type AgentMemoryItem = {

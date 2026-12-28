@@ -36,7 +36,7 @@ fn access_text(auto: &AutomationSettings, access: &AgentAccess, nav_domain: &str
         (!access.tabs, "other tabs"),
         (
             !access.browser_data,
-            "history, bookmarks, downloads and flows",
+            "history, bookmarks, download history and flows",
         ),
         (!access.files, "files"),
         (!access.clipboard, "the clipboard"),
@@ -142,6 +142,14 @@ Autonomy for this run: {level}",
         level = autonomy_text(autonomy),
     );
     out.push_str(&access_text(auto, access, nav_domain));
+    if access.files && !access.read_only && !access.view_only {
+        out.push_str(
+            "\n\nWhen the user requests a file, call download_file with its direct public HTTP(S) URL and an optional filename. It saves to Windows Downloads. For signed-in files, temporary blob links or generated exports, click the site's download control once. Use save_file for reports you write. All three appear under Downloads on the Agent Card. Report the actual filename and location from the result. A page click may only start a transfer. Never claim completion without confirmation or download a second copy to check.",
+        );
+        if access.browser_data {
+            out.push_str(" Use list_downloads to verify the transfer state after a click.");
+        }
+    }
     if !helper && auto.max_parallel_agents > 0 && access.helpers && access.tabs {
         out.push_str(&format!(
             "\n\nHelpers: for independent parts of a big task, such as comparing several sites, call delegate to start up to {} helper agents in background tabs. Each reports back as a message when it finishes; call wait_agents to wait for them.",

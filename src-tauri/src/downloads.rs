@@ -35,10 +35,25 @@ pub const COMPLETED: &str = "completed";
 pub const CANCELLED: &str = "cancelled";
 pub const INTERRUPTED: &str = "interrupted";
 
+/// Run IDs can be reused after history is cleared.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct DownloadRun {
+    pub id: u32,
+    pub started: u64,
+}
+
+#[derive(Clone, Copy)]
+struct DownloadSource {
+    tab: u32,
+    agent_run: Option<DownloadRun>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DownloadItem {
     pub id: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_run: Option<DownloadRun>,
     pub url: String,
     pub file_name: String,
     pub path: String,
@@ -277,6 +292,16 @@ fn file_is_missing(item: &DownloadItem) -> bool {
 
 /// A file this browser wrote itself, such as a saved PDF. It joins the profile's download list.
 pub fn record_completed(app: &AppHandle, url: &str, path: &Path, mime_type: &str) {
+    record_saved_file(app, url, path, mime_type, None);
+}
+
+pub(crate) fn record_saved_file(
+    app: &AppHandle,
+    url: &str,
+    path: &Path,
+    mime_type: &str,
+    agent_run: Option<DownloadRun>,
+) {
     let file_name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -290,6 +315,7 @@ pub fn record_completed(app: &AppHandle, url: &str, path: &Path, mime_type: &str
             0,
             DownloadItem {
                 id,
+                agent_run,
                 url: url.to_string(),
                 file_name,
                 path: path.to_string_lossy().into_owned(),
@@ -482,6 +508,12 @@ pub fn on_download_starting(
             &accelerator::local_date(),
         );
         let dir = settings.download_dir(app);
+        // A save dialog or range probe can finish after the agent moves to another tab.
+        let source = DownloadSource {
+            tab,
+            agent_run: crate::automation::agent::run_for_tab(tab)
+                .and_then(crate::automation::agent::download_owner),
+        };
 
         if settings.ask_where_to_save {
             let deferral = args.GetDeferral()?;
@@ -500,7 +532,7 @@ pub fn on_download_starting(
                     let (args, deferral, operation, core) = held.into_inner();
                     match chosen {
                         Some(path) => {
-                            place(&main_app, &core, args, deferral, &operation, path, tab)
+                            place(&main_app, &core, args, deferral, &operation, path, source)
                         }
                         None => {
                             let _ = args.SetCancel(true);
@@ -516,10 +548,10 @@ pub fn on_download_starting(
         let path = files::unique_path(&dir, &name);
         if !worth_probing(&settings, &operation) {
             args.SetResultFilePath(&HSTRING::from(path.to_string_lossy().as_ref()))?;
-            return track(app, &operation, path, tab);
+            return track(app, &operation, path, source);
         }
         let deferral = args.GetDeferral()?;
-        place(app, core, args, deferral, &operation, path, tab);
+        place(app, core, args, deferral, &operation, path, source);
         Ok(())
     }
 }
@@ -543,12 +575,12 @@ fn place(
     deferral: ICoreWebView2Deferral,
     operation: &ICoreWebView2DownloadOperation,
     path: PathBuf,
-    tab: u32,
+    source: DownloadSource,
 ) {
     if !worth_probing(&settings::get(app), operation)
     {
         let _ = unsafe { args.SetResultFilePath(&HSTRING::from(path.to_string_lossy().as_ref())) };
-        let _ = track(app, operation, path, tab);
+        let _ = track(app, operation, path, source);
         let _ = unsafe { deferral.Complete() };
         return;
     }
@@ -568,13 +600,13 @@ fn place(
                     Ok(total) => {
                         let _ = unsafe { args.SetCancel(true) };
                         let _ = unsafe { deferral.Complete() };
-                        start_accelerated(&main_app, &probe_url, path, total, cookie, agent);
+                        start_accelerated(&main_app, &probe_url, path, total, cookie, agent, source);
                     }
                     Err(_) => {
                         let _ = unsafe {
                             args.SetResultFilePath(&HSTRING::from(path.to_string_lossy().as_ref()))
                         };
-                        let _ = track(&main_app, &operation, path, tab);
+                        let _ = track(&main_app, &operation, path, source);
                         let _ = unsafe { deferral.Complete() };
                     }
                 }
@@ -587,7 +619,7 @@ fn track(
     app: &AppHandle,
     operation: &ICoreWebView2DownloadOperation,
     path: PathBuf,
-    tab: u32,
+    source: DownloadSource,
 ) -> windows::core::Result<()> {
     unsafe {
         let url = read_pwstr(|value| operation.Uri(value));
@@ -606,6 +638,7 @@ fn track(
                 0,
                 DownloadItem {
                     id,
+                    agent_run: source.agent_run,
                     url,
                     file_name: file_name.clone(),
                     path: path_text.clone(),
@@ -624,7 +657,7 @@ fn track(
             );
             id
         });
-        crate::automation::effects::note_download(tab, id, file_name, path_text);
+        crate::automation::effects::note_download(source.tab, id, file_name, path_text);
         OPERATIONS.with(|operations| operations.borrow_mut().insert(id, operation.clone()));
 
         let mut token = 0i64;
@@ -1029,7 +1062,7 @@ pub fn rename(app: &AppHandle, id: u32, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn allowed_file_name(name: &str) -> Result<(), String> {
+pub(crate) fn allowed_file_name(name: &str) -> Result<(), String> {
     let single = Path::new(name).file_name().and_then(|part| part.to_str()) == Some(name);
     let stem = name.split('.').next().unwrap_or(name);
     let reserved = matches!(
@@ -1341,6 +1374,7 @@ fn start_accelerated(
     total: u64,
     cookie: String,
     agent: String,
+    source: DownloadSource,
 ) {
     let ranges = accelerator::split_ranges(total, CONNECTIONS);
     let file_name = path
@@ -1354,8 +1388,9 @@ fn start_accelerated(
             0,
             DownloadItem {
                 id,
+                agent_run: source.agent_run,
                 url: url.to_string(),
-                file_name,
+                file_name: file_name.clone(),
                 path: path.to_string_lossy().into_owned(),
                 mime_type: String::new(),
                 total_bytes: Some(total),
@@ -1372,6 +1407,7 @@ fn start_accelerated(
         );
         id
     });
+    crate::automation::effects::note_download(source.tab, id, file_name, path.display().to_string());
     {
         let mut map = jobs();
         let job = map.entry(id).or_insert_with(AccelJob::new);
@@ -1617,6 +1653,19 @@ mod tests {
         assert!(item.ranges.is_empty());
         assert_eq!(item.file_name, "a.zip");
         assert!(item.computer_name.is_empty());
+        assert!(item.agent_run.is_none());
+    }
+
+    #[test]
+    fn download_run_round_trips() {
+        let item = DownloadItem {
+            agent_run: Some(super::DownloadRun { id: 7, started: 1234 }),
+            ..Default::default()
+        };
+        let value = serde_json::to_value(item).unwrap();
+        assert_eq!(value["agentRun"], serde_json::json!({"id": 7, "started": 1234}));
+        let back: DownloadItem = serde_json::from_value(value).unwrap();
+        assert_eq!(back.agent_run.unwrap().started, 1234);
     }
 
     #[test]

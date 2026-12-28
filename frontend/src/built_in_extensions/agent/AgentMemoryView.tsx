@@ -15,7 +15,7 @@ type CategoryFilter = "all" | AgentMemoryCategory;
 
 const FILTER_PILLS: { value: CategoryFilter; label: string }[] = [
   { value: "all", label: "All" },
-  { value: "skill", label: "Skill" },
+  { value: "skill", label: "Skills" },
   { value: "correction", label: "Correction" },
   { value: "procedure", label: "Procedure" },
   { value: "preference", label: "Preference" },
@@ -112,11 +112,11 @@ export function AgentMemoryView({ enabled, activeUrl = "", draftGoal = "", onClo
   };
 
   return (
-    <section id="agent-memory" aria-label="Memory" className="flex min-h-0 flex-1 flex-col">
+    <section id="agent-memory" aria-labelledby="agent-memory-title" className="flex min-h-0 flex-1 flex-col">
       <div id="agent-memory-toolbar" className="flex shrink-0 items-center gap-2 px-3 py-2">
         <Brain id="agent-memory-icon" className="size-4 text-sky-400" aria-hidden />
         <h2 id="agent-memory-title" className="text-xs font-semibold">
-          Memory
+          Memory and Skills
         </h2>
         <span id="agent-memory-count" className="text-[11px] text-zinc-500">
           {memory.items.length}

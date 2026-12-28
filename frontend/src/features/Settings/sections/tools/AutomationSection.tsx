@@ -9,7 +9,6 @@ import {
   automationSecretNames,
   clearAutomationSecret,
   copyText,
-  listAiModels,
   mcpStatus,
   onMcpChanged,
   openAutomations,
@@ -17,7 +16,7 @@ import {
   setAutomationSecret,
 } from "@/lib/browser-client";
 import { remoteProvider } from "@/lib/ai/ai-providers";
-import { useAiModels } from "@/lib/ai/useAiModels";
+import type { useAiModels } from "@/lib/ai/useAiModels";
 import { SETTINGS_SECTIONS } from "../../settings-sections";
 import { errorText, inputClass, matchesQuery, Row, Section, useReportMatch, useSettingVisible, type SettingsSectionProps } from "../../SettingsControls";
 import { AiModelPicker } from "./AiModelPicker";
@@ -33,11 +32,11 @@ const TEXT = {
   steps: "Most turns per run",
   stepsHint: "After this many turns the agent asks whether to keep going.",
   autonomy: "Default autonomy",
-  autonomyHint: "How much new agent runs do without asking. Each run can change it in the agent panel.",
+  autonomyHint: "How much new agent runs do without asking. You can change this per run in the Agent tab.",
   helpers: "Helper agents",
   helpersHint: "Helpers one run may have working in background tabs at once. 0 turns helpers off.",
   memory: "Agent memory",
-  memoryHint: "The agent keeps notes about you and sites across runs. Manage them in the agent panel.",
+  memoryHint: "The agent keeps notes about you and sites across runs. Manage them in the Agent tab.",
   notify: "Notify when background runs finish",
   notifyHint: "A Windows notification when a run you aren't watching finishes or needs you.",
   script: "Let the agent run scripts",
@@ -78,12 +77,12 @@ const MCP_TEXT = {
   configHint: "Add this to Cursor's mcp.json, or the matching file of another client.",
 };
 
-export function AutomationSection({ settings, query, onUpdate, onError, onMatch }: SettingsSectionProps) {
+export function AutomationSection({
+  settings, query, onUpdate, onError, onMatch, fetched,
+}: SettingsSectionProps & { fetched: ReturnType<typeof useAiModels> }) {
   const automation = settings.automation;
   const provider = settings.aiProvider;
   const remote = remoteProvider(provider);
-  const fetched = useAiModels(provider, remote);
-  const [localModels, setLocalModels] = useState<string[]>([]);
   const aiBlockedSites = settings.aiBlockedSites ?? [];
   const visible = matchesQuery(
     query,
@@ -101,11 +100,6 @@ export function AutomationSection({ settings, query, onUpdate, onError, onMatch 
     return null;
   }
 
-  const refreshLocal = () => {
-    void listAiModels()
-      .then(setLocalModels)
-      .catch(() => setLocalModels([]));
-  };
   const fallbackModel = settings.aiProviders[provider]?.model ?? "";
 
   return (
@@ -115,20 +109,22 @@ export function AutomationSection({ settings, query, onUpdate, onError, onMatch 
       </Row>
       <Row
         id="settings-automation-model"
-        setting="automation.agentModel"
+        setting={fetched.locked ? undefined : "automation.agentModel"}
         label={TEXT.model}
-        hint={remote && fetched.error ? `${TEXT.modelHint} ${fetched.error}` : TEXT.modelHint}
+        hint={fetched.locked ? "Validate your Gateway API key under Provider first." : remote && fetched.error ? `${TEXT.modelHint} ${fetched.error}` : TEXT.modelHint}
       >
         <AiModelPicker
           id="settings-automation-model"
           value={automation.agentModel}
-          models={remote ? fetched.models : localModels}
+          models={fetched.models}
+          disabledModels={settings.disabledGatewayModels}
+          disabled={fetched.locked}
           loading={remote && fetched.loading}
           remote={remote}
           blankLabel={fallbackModel ? `AI/Agent model (${fallbackModel})` : "Model from AI/Agent settings"}
           onChange={(agentModel) => update({ agentModel })}
-          onRefresh={remote ? fetched.refresh : refreshLocal}
-          onFocus={remote ? undefined : refreshLocal}
+          onRefresh={fetched.refresh}
+          onFocus={remote ? undefined : fetched.refresh}
         />
       </Row>
       <Row id="settings-automation-steps" setting="automation.maxSteps" label={TEXT.steps} hint={TEXT.stepsHint}>

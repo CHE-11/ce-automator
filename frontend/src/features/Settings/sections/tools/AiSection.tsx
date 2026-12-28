@@ -3,15 +3,17 @@ import { RotateCcw, X } from "lucide-react";
 import { Button } from "@/components/Button";
 import { IconButton } from "@/components/IconButton";
 import { DEFAULT_AGENT_FONT, FONTS, normalizeAgentFont } from "@/lib/appearance";
-import { aiKeyStatus, clearAiKey, listAiModels, setAiKey, testAiConnection } from "@/lib/browser-client";
-import type { AiKeyStatus, AiProviderId, AiProviderSlot, BrowserSettings } from "@type/browser";
+import type { useAiCredentials } from "@/lib/ai/useAiCredentials";
+import { AI_INPUT_TOKENS, AI_OUTPUT_TOKENS } from "@/lib/ai/token-limits";
+import { AiCredentials } from "./AiCredentials";
+import { GatewayModelTable, gatewaySearch } from "./GatewayModelTable";
+import type { AiProviderId, AiProviderSlot, BrowserSettings } from "@type/browser";
 import { cn } from "@/lib/cn";
 import { AI_PROVIDERS, remoteProvider } from "../../../../lib/ai/ai-providers";
-import { modelAcceptsThinking } from "../../../../lib/ai/model-label";
 import { SETTINGS_SECTIONS } from "../../settings-sections";
-import { errorText, inputClass, matchesQuery, Row, Section, useReportMatch, useSettingChanged, useSettingVisible, type SettingsSectionProps } from "../../SettingsControls";
-import { useAiModels } from "../../../../lib/ai/useAiModels";
-import { AiModelPicker } from "./AiModelPicker";
+import { inputClass, matchesQuery, Row, Section, useReportMatch, useSettingChanged, useSettingVisible, type SettingsSectionProps } from "../../SettingsControls";
+import type { useAiModels } from "../../../../lib/ai/useAiModels";
+import { ModelPicker } from "@/components/ModelPicker";
 import { SiteList } from "./AutomationSection";
 
 const section = SETTINGS_SECTIONS.find((item) => item.id === "settings-ai")!;
@@ -19,68 +21,44 @@ const section = SETTINGS_SECTIONS.find((item) => item.id === "settings-ai")!;
 const PROVIDER_LABEL = "Provider";
 const PROVIDER_HINT = "Used for AI services. Price tracking works with no provider.";
 const ENDPOINT_LABEL = "Endpoint";
-const ENDPOINT_HINT = "An OpenAI-compatible base URL. A local server may omit the key.";
+const ENDPOINT_HINT = "Use a compatible server on this PC, such as Ollama at http://127.0.0.1:11434/v1. Only localhost and loopback addresses are allowed.";
 const MODEL_LABEL = "Model";
-const THINKING_LABEL = "Thinking";
-const THINKING_HINT = "How long the model thinks before it answers. Higher costs more.";
-const THINKING_LEVELS = [
-  { value: "", label: "Default" },
-  { value: "low", label: "Low" },
-  { value: "medium", label: "Medium" },
-  { value: "high", label: "High" },
-];
+const MODEL_SEARCH = ["thinking", "reasoning", "effort", "price", "search models"];
 const KEY_LABEL = "API key";
-/** Keep in step with `AI_INPUT_TOKENS_*` in settings.rs. */
-const INPUT_TOKENS_MIN = 256;
-const INPUT_TOKENS_MAX = 1_000_000;
-const INPUT_TOKENS_DEFAULT = 32_768;
 const INPUT_TOKENS_LABEL = "Max input tokens";
 const INPUT_TOKENS_HINT = "How much of the prompt is sent. Older text and screenshots are left out to fit.";
-/** Keep in step with `AI_OUTPUT_TOKENS_*` in settings.rs. */
-const OUTPUT_TOKENS_MIN = 64;
-const OUTPUT_TOKENS_MAX = 128_000;
-const OUTPUT_TOKENS_DEFAULT = 4_096;
 const OUTPUT_TOKENS_LABEL = "Max output tokens";
-const OUTPUT_TOKENS_HINT = "How long a reply may be. On Claude, thinking raises a number under 8192. Higher costs more.";
+const OUTPUT_TOKENS_HINT = "How long a reply may be. Longer replies can cost more on Gateway.";
 const SUGGESTIONS_LABEL = "Agent suggestions";
-const SUGGESTIONS_HINT = "Shown in the agent panel. Click one to fill in the task.";
+const SUGGESTIONS_HINT = "Shown in the Agent tab. Click one to fill in the task.";
 const AGENT_FONT_LABEL = "Agent font";
-const AGENT_FONT_HINT = "Typeface for the agent panel and ce://agent. Separate from the rest of the browser. Defaults to Atkinson Hyperlegible.";
+const AGENT_FONT_HINT = "Typeface for the Agent tab. Separate from the rest of the browser. Defaults to Atkinson Hyperlegible.";
 const BLOCKED_LABEL = "Blocked sites";
 const BLOCKED_HINT = "The agent says it isn't allowed and won't take questions or screenshots. These sites are blocked for automation too.";
 const SUGGESTION_LIMIT = 12;
-
-function keyLabel(provider: AiProviderId) {
-  if (provider === "openai") {
-    return "OPENAI_API_KEY";
-  }
-  if (provider === "claude") {
-    return "ANTHROPIC_API_KEY";
-  }
-  return "API key";
-}
 
 function slotOf(settings: SettingsSectionProps["settings"], provider: AiProviderId): AiProviderSlot {
   return settings.aiProviders[provider];
 }
 
-export function AiSection({ settings, query, onUpdate, onError, onMatch }: SettingsSectionProps) {
+export function AiSection({
+  settings, query, onUpdate, onMatch, credentials, fetched,
+}: SettingsSectionProps & {
+  credentials: ReturnType<typeof useAiCredentials>;
+  fetched: ReturnType<typeof useAiModels>;
+}) {
   const provider = settings.aiProvider;
   const blockedSites = settings.aiBlockedSites ?? [];
   const slot = slotOf(settings, provider);
   const remote = remoteProvider(provider);
-  const showEndpoint = provider === "custom" || provider === "local";
-  const fetched = useAiModels(provider, remote);
-  const [localModels, setLocalModels] = useState<string[]>([]);
+  const showEndpoint = provider === "local";
   const modelHint = !remote
-    ? "Model name on this server."
-    : fetched.loading
-      ? "Loading text models…"
-      : fetched.error
-        ? fetched.error
-        : fetched.models.length === 0
-          ? "No text models were returned."
-          : "The six newest text models. $ is cheaper and $$$$ costs more.";
+    ? fetched.error || "Search this server or enter a model ID."
+    : fetched.locked
+      ? "Validate your Gateway API key to choose a model."
+      : fetched.loading
+        ? "Loading text models…"
+        : fetched.error || (fetched.models.length ? "Search Gateway models. Prices are estimates per million tokens." : "No text models were returned.");
   const visible = matchesQuery(
     query,
     section.title,
@@ -91,8 +69,8 @@ export function AiSection({ settings, query, onUpdate, onError, onMatch }: Setti
     ENDPOINT_HINT,
     MODEL_LABEL,
     modelHint,
-    THINKING_LABEL,
-    THINKING_HINT,
+    ...MODEL_SEARCH,
+    ...(remote ? gatewaySearch : []),
     INPUT_TOKENS_LABEL,
     INPUT_TOKENS_HINT,
     OUTPUT_TOKENS_LABEL,
@@ -108,37 +86,14 @@ export function AiSection({ settings, query, onUpdate, onError, onMatch }: Setti
     BLOCKED_HINT,
     ...blockedSites,
     KEY_LABEL,
-    keyLabel(provider),
-    "openai",
-    "claude",
+    "credentials",
+    "validate",
+    ...AI_PROVIDERS.map((item) => item.label),
     "ollama",
     "assistant",
     "dpapi",
   );
   useReportMatch(section.id, visible, onMatch);
-  const [draftKey, setDraftKey] = useState("");
-  const [status, setStatus] = useState<AiKeyStatus | null>(null);
-  const [testing, setTesting] = useState(false);
-  const [testMessage, setTestMessage] = useState("");
-  const [confirmClear, setConfirmClear] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    void aiKeyStatus(provider)
-      .then((next) => {
-        if (active) {
-          setStatus(next);
-        }
-      })
-      .catch(() => {
-        if (active) {
-          setStatus(null);
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, [provider]);
 
   if (!visible) {
     return null;
@@ -153,77 +108,14 @@ export function AiSection({ settings, query, onUpdate, onError, onMatch }: Setti
     });
   };
 
-  const refreshLocal = () => {
-    void listAiModels()
-      .then(setLocalModels)
-      .catch(() => setLocalModels([]));
-  };
-
-  const saveKey = () => {
-    const key = draftKey.trim();
-    if (!key) {
-      return;
-    }
-    void setAiKey(provider, key)
-      .then((next) => {
-        setStatus(next);
-        setDraftKey("");
-        setConfirmClear(false);
-        setTestMessage("Saved on this computer.");
-        onError(null);
-        if (remote) {
-          fetched.refresh();
-        }
-      })
-      .catch((reason: unknown) => onError(errorText(reason)));
-  };
-
-  const clearKey = () => {
-    void clearAiKey(provider)
-      .then((next) => {
-        setStatus(next);
-        setConfirmClear(false);
-        setTestMessage("");
-        onError(null);
-      })
-      .catch((reason: unknown) => onError(errorText(reason)));
-  };
-
-  const test = () => {
-    setTesting(true);
-    setTestMessage("");
-    void testAiConnection()
-      .then(() => {
-        setTestMessage("Connected.");
-        onError(null);
-        if (remote) {
-          fetched.refresh();
-        } else {
-          refreshLocal();
-        }
-      })
-      .catch((reason: unknown) => setTestMessage(errorText(reason)))
-      .finally(() => setTesting(false));
-  };
-
-  const keyHint = status?.unreadable
-    ? "The saved key could not be read on this computer. Clear it and enter the key again."
-    : status?.hasKey
-      ? `Saved on this computer${status.hint ? ` · ends in ${status.hint}` : ""}.`
-      : status?.fromEnv
-        ? `Using ${keyLabel(provider)} from this computer's environment.`
-        : "Encrypted with Windows DPAPI for this Windows user. Never synced and never exported.";
-
   return (
     <Section id={section.id} title={section.title}>
-      <Row id="settings-ai-provider" setting="aiProvider" label={PROVIDER_LABEL} hint={PROVIDER_HINT}>
+      <Row id="settings-ai-provider" setting="aiProvider" label={PROVIDER_LABEL} hint={PROVIDER_HINT} search={AI_PROVIDERS.map((item) => item.label)}>
         <select
           id="settings-ai-provider-input"
           className={inputClass}
           value={provider}
           onChange={(event) => {
-            setTestMessage("");
-            setConfirmClear(false);
             onUpdate({ aiProvider: event.target.value as AiProviderId });
           }}
         >
@@ -245,42 +137,34 @@ export function AiSection({ settings, query, onUpdate, onError, onMatch }: Setti
           />
         </Row>
       ) : null}
-      <Row id="settings-ai-model" setting="aiProviders" label={MODEL_LABEL} hint={modelHint}>
-        <AiModelPicker
-          id="settings-ai-model"
+      <AiCredentials credentials={credentials} onLocalTest={fetched.refresh} />
+      <Row id="settings-ai-model" setting={fetched.locked ? undefined : "aiProviders"} label={MODEL_LABEL} hint={modelHint} search={MODEL_SEARCH}>
+        <ModelPicker
+          id="settings-ai-model-picker"
+          className="w-full"
+          triggerClassName={cn(inputClass, "flex items-center gap-2 text-left disabled:cursor-not-allowed disabled:opacity-50")}
+          placement="auto"
           value={slot.model}
-          models={remote ? fetched.models : localModels}
-          loading={remote && fetched.loading}
-          remote={remote}
+          provider={provider}
+          thinking={slot.thinking}
+          catalog={fetched}
+          disabledModels={settings.disabledGatewayModels}
+          disabled={fetched.locked}
           onChange={(model) => updateSlot({ model })}
-          onRefresh={remote ? fetched.refresh : refreshLocal}
-          onFocus={remote ? undefined : refreshLocal}
+          onThinking={(thinking) => updateSlot({ thinking })}
+          onRefresh={fetched.refresh}
+          onOpen={remote ? undefined : fetched.refresh}
         />
       </Row>
-      {modelAcceptsThinking(provider, slot.model) ? (
-        <Row id="settings-ai-thinking" setting="aiProviders" label={THINKING_LABEL} hint={THINKING_HINT} search={["reasoning", "effort"]}>
-          <select
-            id="settings-ai-thinking-input"
-            className={inputClass}
-            value={THINKING_LEVELS.some((level) => level.value === slot.thinking) ? slot.thinking : ""}
-            onChange={(event) => updateSlot({ thinking: event.target.value })}
-          >
-            {THINKING_LEVELS.map((level) => (
-              <option id={`settings-ai-thinking-${level.value || "default"}`} key={level.label} value={level.value}>
-                {level.label}
-              </option>
-            ))}
-        </select>
-      </Row>
-      ) : null}
+      {remote && <GatewayModelTable settings={settings} onUpdate={onUpdate} fetched={fetched} />}
       <TokenLimit
         id="settings-ai-input-tokens"
         label={INPUT_TOKENS_LABEL}
         hint={INPUT_TOKENS_HINT}
         setting="aiMaxInputTokens"
-        value={settings.aiMaxInputTokens ?? INPUT_TOKENS_DEFAULT}
-        min={INPUT_TOKENS_MIN}
-        max={INPUT_TOKENS_MAX}
+        value={settings.aiMaxInputTokens ?? AI_INPUT_TOKENS.fallback}
+        min={AI_INPUT_TOKENS.min}
+        max={AI_INPUT_TOKENS.max}
         onChange={(aiMaxInputTokens) => onUpdate({ aiMaxInputTokens })}
       />
       <TokenLimit
@@ -288,9 +172,9 @@ export function AiSection({ settings, query, onUpdate, onError, onMatch }: Setti
         label={OUTPUT_TOKENS_LABEL}
         hint={OUTPUT_TOKENS_HINT}
         setting="aiMaxOutputTokens"
-        value={settings.aiMaxOutputTokens ?? OUTPUT_TOKENS_DEFAULT}
-        min={OUTPUT_TOKENS_MIN}
-        max={OUTPUT_TOKENS_MAX}
+        value={settings.aiMaxOutputTokens ?? AI_OUTPUT_TOKENS.fallback}
+        min={AI_OUTPUT_TOKENS.min}
+        max={AI_OUTPUT_TOKENS.max}
         onChange={(aiMaxOutputTokens) => onUpdate({ aiMaxOutputTokens })}
       />
       <AgentFontPicker settings={settings} onUpdate={onUpdate} />
@@ -303,49 +187,6 @@ export function AiSection({ settings, query, onUpdate, onError, onMatch }: Setti
         sites={blockedSites}
         onChange={(aiBlockedSites) => onUpdate({ aiBlockedSites })}
       />
-      <Row id="settings-ai-key" setting="aiProvider" label={keyLabel(provider)} hint={keyHint}>
-        <div id="settings-ai-key-row" className="flex flex-col gap-2">
-          <input
-            id="settings-ai-key-input"
-            className={inputClass}
-            type="password"
-            value={draftKey}
-            autoComplete="off"
-            placeholder={status?.hasKey ? "Key saved" : ""}
-            onChange={(event) => setDraftKey(event.target.value)}
-          />
-          <div id="settings-ai-key-actions" className="flex flex-wrap gap-2">
-            <Button id="settings-ai-key-set" size="sm" variant="primary" disabled={!draftKey.trim()} onClick={saveKey}>
-              Set
-            </Button>
-            {confirmClear ? (
-              <>
-                <Button id="settings-ai-key-clear-confirm" size="sm" variant="destructive" onClick={clearKey}>
-                  Clear saved key
-                </Button>
-                <Button id="settings-ai-key-clear-cancel" size="sm" variant="ghost" onClick={() => setConfirmClear(false)}>
-                  Cancel
-                </Button>
-              </>
-            ) : (
-              <Button id="settings-ai-key-clear" size="sm" variant="ghost" disabled={!status?.hasKey && !status?.unreadable} onClick={() => setConfirmClear(true)}>
-                Clear
-              </Button>
-            )}
-            <Button id="settings-ai-test" size="sm" variant="outline" disabled={testing} onClick={test}>
-              {testing ? "Testing…" : "Test connection"}
-            </Button>
-          </div>
-          {testMessage ? (
-            <p id="settings-ai-test-message" className="text-xs text-zinc-300">
-              {testMessage}
-            </p>
-          ) : null}
-          <p id="settings-ai-key-privacy" className="text-xs text-zinc-500">
-            Encrypted with Windows DPAPI for this Windows user, never synced, never exported.
-          </p>
-        </div>
-      </Row>
     </Section>
   );
 }
@@ -524,7 +365,7 @@ function AgentSuggestions({ settings, onUpdate }: { settings: BrowserSettings; o
       </div>
       {suggestions.length === 0 ? (
         <div id="settings-ai-suggestions-empty" className="text-xs text-zinc-500">
-          No suggestions. The agent panel hides the list.
+          No suggestions. The Agent tab hides the list.
         </div>
       ) : (
         <ul id="settings-ai-suggestions-list" className="flex flex-col gap-1">

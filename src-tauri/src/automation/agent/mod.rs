@@ -31,6 +31,13 @@ pub use runs::{
 };
 pub use tools::data::{AgentDiagnostics, capture_diagnostics};
 
+pub(crate) fn download_owner(id: u32) -> Option<crate::downloads::DownloadRun> {
+    runs::with_run(id, |state| {
+        (state.run.source == "agent" && state.run.status == "running" && !state.stop)
+            .then_some(crate::downloads::DownloadRun { id, started: state.run.started })
+    }).flatten()
+}
+
 /// Builds a parameterized playbook draft from a finished or running agent task's recorded steps.
 pub fn draft_playbook(
     app: &AppHandle,

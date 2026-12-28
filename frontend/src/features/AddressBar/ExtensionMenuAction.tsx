@@ -3,7 +3,7 @@ import { ToolbarIcon } from "@/built_in_extensions";
 import { builtinTool } from "@/built_in_extensions/builtin";
 import {
   showNotice,
-  toggleAgentPanel, toggleAutomationPanel, toggleConsolePanel,
+  toggleAutomationPanel, toggleConsolePanel,
   toggleScriptingPanel,
 } from "@/lib/browser-client";
 import { builtinToolEnabled } from "@/lib/toolbar-pin";
@@ -17,7 +17,6 @@ type Props = {
 };
 
 const panelTools = new Map([
-  ["agent", toggleAgentPanel],
   ["automations", toggleAutomationPanel],
   ["console", toggleConsolePanel],
   ["scripting", toggleScriptingPanel],

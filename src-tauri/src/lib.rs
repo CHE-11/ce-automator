@@ -1411,13 +1411,19 @@ fn ai_key_status(app: AppHandle, provider: String) -> secrets::AiKeyStatus {
 }
 
 #[tauri::command]
-fn set_ai_key(
+async fn set_ai_key(
     app: AppHandle,
     provider: String,
     key: String,
 ) -> Result<secrets::AiKeyStatus, String> {
-    secrets::store_key(&app, &provider, &key)?;
-    Ok(secrets::status(&app, &provider))
+    blocking(move || {
+        if provider.trim() == "vercel" {
+            ai::validate_gateway_key(&key)?;
+        }
+        secrets::store_key(&app, &provider, &key)?;
+        Ok(secrets::status(&app, &provider))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1427,8 +1433,13 @@ fn clear_ai_key(app: AppHandle, provider: String) -> Result<secrets::AiKeyStatus
 }
 
 #[tauri::command]
-async fn test_ai_connection(app: AppHandle) -> Result<(), String> {
-    blocking(move || ai::test_connection(&app)).await
+async fn test_ai_connection(app: AppHandle, provider: Option<String>) -> Result<(), String> {
+    blocking(move || ai::test_connection(&app, provider.as_deref())).await
+}
+
+#[tauri::command]
+async fn gateway_catalog() -> Result<Vec<ai::GatewayModel>, String> {
+    blocking(ai::gateway_catalog).await
 }
 
 #[tauri::command]
@@ -2007,6 +2018,59 @@ async fn agent_save_flow(app: AppHandle, window: Window, run_id: u32) -> Result<
     Ok(id)
 }
 
+use automation::agent::tools::recipes::{self, Recipe};
+
+#[tauri::command]
+fn agent_tools(app: AppHandle) -> Result<Vec<Recipe>, String> {
+    recipes::list(&app)
+}
+
+#[tauri::command]
+fn agent_save_tools(app: AppHandle, previous: Vec<Recipe>, tools: Vec<Recipe>) -> Result<Vec<Recipe>, String> {
+    recipes::save(&app, previous, tools)
+}
+
+#[tauri::command]
+async fn agent_test_tool(
+    app: AppHandle,
+    webview: Webview,
+    recipe: Recipe,
+    tab_id: Option<u32>,
+    args: serde_json::Value,
+    confirm_flow: bool,
+) -> Result<String, String> {
+    let owner = browser_window(&webview.window());
+    blocking(move || {
+        recipe.validate()?;
+        let (tab, url) = if recipe.kind == "transform" && recipe.site.is_empty() {
+            (0, String::new())
+        } else {
+            let tab = tab_id.ok_or("Select a web tab to test this tool.")?;
+            let info = agent_target_info(&app, &owner, tab)?;
+            if !recipe.matches(&info.url) {
+                return Err("Choose a web tab on an allowed site.".into());
+            }
+            if !info.loaded || info.sleeping {
+                return Err("Show this tab to load it before testing.".into());
+            }
+            (tab, info.url)
+        };
+        let result = if recipe.kind == "flow" {
+            if !confirm_flow {
+                return Err("Confirm the flow before running it.".into());
+            }
+            let run = automation::flows::run_here(
+                &app, &recipe.flow_id, tab, "manual", recipes::variables(&args)?,
+            )?;
+            format!("Started flow run #{run}. See Automations for progress and results.")
+        } else {
+            recipe.read(&app, tab, &url, &args)?
+        };
+        automation::audit(&app, "agent", tab, &recipe.tool_name(), "Manual tool test");
+        Ok(result)
+    }).await
+}
+
 #[tauri::command]
 fn agent_memory(app: AppHandle) -> Vec<automation::agent::memory::MemoryItem> {
     automation::agent::memory::list(&app)
@@ -2055,13 +2119,97 @@ fn agent_preview_prompt_context(
     automation::agent::preview_prompt_context(&app, &url, &goal)
 }
 
+fn agent_target_info(app: &AppHandle, owner: &str, tab_id: u32) -> Result<tabs::TabInfo, String> {
+    let info = tabs::tab_info(app, tab_id).ok_or("That tab is closed.")?;
+    if info.ephemeral && info.window != owner {
+        return Err("Choose a non-private tab in the other window.".into());
+    }
+    let current = settings::get(app);
+    if current.ai_blocked(&info.url) {
+        return Err(settings::AI_SITE_BLOCKED.into());
+    }
+    if let automation::policy::Verdict::Block(reason) =
+        automation::policy::page(&current.automation, &info.url)
+    {
+        return Err(reason);
+    }
+    Ok(info)
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AgentTabFrame {
+    data_url: String,
+    width: u32,
+    height: u32,
+}
+
+#[tauri::command]
+async fn agent_tab_frame(
+    app: AppHandle,
+    webview: Webview,
+    tab_id: u32,
+) -> Result<Option<AgentTabFrame>, String> {
+    let owner = browser_window(&webview.window());
+    blocking(move || {
+        let info = agent_target_info(&app, &owner, tab_id)?;
+        if !matches!(info.url.split(':').next(), Some("http" | "https" | "file")) {
+            return Err("Live view is only available for web pages and local files.".into());
+        }
+        if !info.loaded || info.sleeping || tabs::page_view(&app, tab_id).is_none() {
+            return Err("Show the tab to load it before watching.".into());
+        }
+        // Use the model's viewport scale without toggling element labels on the page.
+        let shot = automation::driver::agent_screenshot(&app, tab_id, false)?;
+        // A navigation or a window move can change access while capture is in flight.
+        let after = agent_target_info(&app, &owner, tab_id)?;
+        if after.url != info.url || after.sleeping || !after.loaded {
+            return Ok(None);
+        }
+        Ok(Some(AgentTabFrame {
+            data_url: automation::jpeg_data_url(&shot.bytes),
+            width: shot.width,
+            height: shot.height,
+        }))
+    }).await
+}
+
 #[tauri::command]
 async fn agent_pick_target(
     app: AppHandle,
+    webview: Webview,
     tab_id: u32,
     mode: String,
 ) -> Result<Option<automation::driver::AgentPickedTarget>, String> {
-    blocking(move || automation::driver::pick_target(&app, tab_id, &mode)).await
+    let owner = browser_window(&webview.window());
+    let return_tab = webview
+        .label()
+        .strip_prefix("tab-")
+        .and_then(|id| id.parse::<u32>().ok());
+    blocking(move || {
+        let info = agent_target_info(&app, &owner, tab_id)?;
+        tabs::activate(&app, tab_id)?;
+        if info.window != owner && let Some(target) = app.get_window(&info.window) {
+            let _ = target.unminimize();
+            let _ = target.set_focus();
+        }
+        let picked = automation::driver::pick_target(&app, tab_id, &mode);
+        if info.window != owner {
+            if let Some(source) = app.get_window(&owner)
+                && return_tab == tabs::active_in(&app, &owner)
+            {
+                let _ = source.set_focus();
+                let _ = webview.set_focus();
+            }
+        } else if let Some(id) = return_tab
+            && id != tab_id
+            && tabs::active_in(&app, &owner) == Some(tab_id)
+        {
+            let _ = tabs::activate(&app, id);
+        }
+        picked
+    })
+    .await
 }
 
 #[tauri::command]
@@ -2107,6 +2255,11 @@ async fn agent_capture_diagnostics(
     tab_id: u32,
 ) -> Result<automation::agent::AgentDiagnostics, String> {
     blocking(move || Ok(automation::agent::capture_diagnostics(&app, tab_id))).await
+}
+
+#[tauri::command]
+fn agent_audit_image(image_id: String) -> Option<String> {
+    automation::audit_image(&image_id)
 }
 
 #[tauri::command]
@@ -2452,16 +2605,14 @@ fn agent_clear(app: AppHandle) {
 
 #[tauri::command]
 async fn agent_show_tab(app: AppHandle, tab_id: u32) -> Result<(), String> {
-    tabs::unshelve(&app, tab_id)
-}
-
-#[tauri::command]
-async fn toggle_agent_panel(
-    app: AppHandle,
-    window: Window,
-    open: Option<bool>,
-) -> Result<bool, String> {
-    automation::panel::toggle(&app, &browser_window(&window), open)
+    tabs::unshelve(&app, tab_id)?;
+    if let Some(label) = tabs::tab_window_label(&app, tab_id)
+        && let Some(window) = app.get_window(&label)
+    {
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -3326,6 +3477,7 @@ pub fn run() {
             clear_ai_key,
             test_ai_connection,
             list_ai_models,
+            gateway_catalog,
             list_ai_models_for_provider,
             ai_model_prices,
             install_site,
@@ -3399,6 +3551,9 @@ pub fn run() {
             agent_delete_run,
             agent_run,
             agent_save_flow,
+            agent_tools,
+            agent_save_tools,
+            agent_test_tool,
             agent_memory,
             agent_memory_save,
             agent_memory_delete,
@@ -3406,11 +3561,13 @@ pub fn run() {
             agent_set_run_gold,
             agent_preview_prompt_context,
             agent_pick_target,
+            agent_tab_frame,
             agent_set_assertions,
             agent_run_assertions,
             agent_draft_playbook,
             agent_promote_playbook,
             agent_capture_diagnostics,
+            agent_audit_image,
             agent_audit_log,
             agent_fork_run,
             agent_demo_start,
@@ -3451,7 +3608,6 @@ pub fn run() {
             agent_runs,
             agent_clear,
             agent_show_tab,
-            toggle_agent_panel,
             toggle_automation_panel,
             toggle_scripting_panel,
             open_scripting_window,

@@ -78,10 +78,10 @@ export function modelAcceptsThinking(provider: string, id: string) {
   if (!name || name.includes("chat")) {
     return false;
   }
-  if (provider === "openai") {
+  if (provider === "vercel" && id.startsWith("openai/")) {
     return openaiThinks(name);
   }
-  if (provider === "claude") {
+  if (provider === "vercel" && id.startsWith("anthropic/")) {
     return claudeThinks(name);
   }
   return false;
@@ -99,17 +99,17 @@ export function modelLikelyAcceptsVision(provider: string, id: string) {
   if (/(tts|whisper|embed|transcribe|moderation|realtime|audio)/.test(name)) {
     return false;
   }
-  if (provider === "openai" && /gpt-3|text-davinci|babbage|ada/.test(name)) {
+  if (provider === "vercel" && id.startsWith("openai/") && /gpt-3|text-davinci|babbage|ada/.test(name)) {
     return false;
   }
-  if (provider === "claude" && name.includes("instant")) {
+  if (provider === "vercel" && id.startsWith("anthropic/") && name.includes("instant")) {
     return false;
   }
   return true;
 }
 
 function modelFamily(id: string) {
-  const name = id.trim().toLowerCase();
+  const name = id.trim().toLowerCase().replace(/^(openai|anthropic)\//, "");
   return name.replace(/-\d{8}$/, "").replace(/-\d{4}-\d{2}-\d{2}$/, "");
 }
 

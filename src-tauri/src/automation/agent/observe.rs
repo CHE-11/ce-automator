@@ -7,7 +7,7 @@ use base64::Engine;
 use tauri::AppHandle;
 
 use crate::ai::{ChatMessage, ChatPart};
-use crate::automation::driver::{self, SHOT_WIDTH};
+use crate::automation::driver;
 use crate::automation::{clip, jpeg_data_url};
 use crate::tabs;
 
@@ -108,7 +108,8 @@ pub fn task_wants_screenshot(goal: &str, instructions: &str, follow_up: Option<&
     false
 }
 
-pub fn observe(app: &AppHandle, tab: u32, window: &str, with_shot: bool) -> Observation {
+pub fn observe(app: &AppHandle, tab: u32, run_id: u32, with_shot: bool) -> Observation {
+    let pending_look = super::runs::with_run(run_id, |state| state.pending_look.take()).flatten();
     let url = tabs::tab_info(app, tab)
         .map(|info| info.url)
         .unwrap_or_default();
@@ -166,7 +167,7 @@ pub fn observe(app: &AppHandle, tab: u32, window: &str, with_shot: bool) -> Obse
     let others: Vec<String> = tabs::snapshot(app)
         .tabs
         .into_iter()
-        .filter(|info| info.window == window)
+        .filter(|info| super::runs::tab_allowed(run_id, info))
         .take(15)
         .map(|info| {
             format!(
@@ -179,7 +180,7 @@ pub fn observe(app: &AppHandle, tab: u32, window: &str, with_shot: bool) -> Obse
         })
         .collect();
     if others.len() > 1 {
-        text.push_str("\n\nTabs in this window:\n");
+        text.push_str("\n\nPermitted tabs:\n");
         text.push_str(&others.join("\n"));
     }
     if let Some(pending) = crate::automation::dialog::current()
@@ -192,14 +193,19 @@ pub fn observe(app: &AppHandle, tab: u32, window: &str, with_shot: bool) -> Obse
         ));
     }
     if !with_shot {
-        text.push_str(
-            "\n\nNo screenshot attached. Use the element list and page text. Call look only if you need to see layout, images, colors, or something without a ref.\n",
-        );
+        let look_width = pending_look
+            .filter(|(id, _)| *id == tab)
+            .map(|(_, width)| width);
+        if look_width.is_none() {
+            text.push_str(
+                "\n\nNo screenshot attached. Use the element list and page text. Call look only if you need to see layout, images, colors, or something without a ref.\n",
+            );
+        }
         return Observation {
             text,
             image: None,
             thumb: None,
-            scale: 1.0,
+            scale: screenshot_scale(css_width, look_width.unwrap_or_default()),
             url,
         };
     }
@@ -210,10 +216,8 @@ pub fn observe(app: &AppHandle, tab: u32, window: &str, with_shot: bool) -> Obse
         scale: 1.0,
         url,
     };
-    if let Ok(shot) = driver::screenshot(app, tab, true, SHOT_WIDTH) {
-        if css_width > 0.0 && shot.width > 0 {
-            observation.scale = css_width / shot.width as f64;
-        }
+    if let Ok(shot) = driver::agent_screenshot(app, tab, true) {
+        observation.scale = screenshot_scale(css_width, shot.width);
         observation.thumb = driver::shrink_jpeg(&shot.bytes, 480, 60)
             .ok()
             .map(|thumb| jpeg_data_url(&thumb.bytes));
@@ -222,16 +226,23 @@ pub fn observe(app: &AppHandle, tab: u32, window: &str, with_shot: bool) -> Obse
     observation
 }
 
+fn screenshot_scale(css_width: f64, image_width: u32) -> f64 {
+    if css_width > 0.0 && image_width > 0 {
+        css_width / image_width as f64
+    } else {
+        1.0
+    }
+}
+
 /// A screenshot of `tab` with element labels, for the `look` tool.
-pub fn look(app: &AppHandle, tab: u32) -> Result<String, String> {
+pub fn look(app: &AppHandle, tab: u32) -> Result<driver::Shot, String> {
     let url = tabs::tab_info(app, tab)
         .map(|info| info.url)
         .unwrap_or_default();
     if crate::settings::get(app).ai_blocked(&url) {
         return Err(crate::settings::AI_SITE_BLOCKED.into());
     }
-    let shot = driver::screenshot(app, tab, true, SHOT_WIDTH)?;
-    Ok(base64::engine::general_purpose::STANDARD.encode(&shot.bytes))
+    driver::agent_screenshot(app, tab, true)
 }
 
 /// The text of other tabs the user pointed the agent at, for its first turn.
@@ -265,7 +276,15 @@ pub fn context_tabs(app: &AppHandle, ids: &[u32]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::task_wants_screenshot;
+    use super::{screenshot_scale, task_wants_screenshot};
+
+    #[test]
+    fn screenshot_scale_maps_image_pixels_to_page_coordinates() {
+        assert_eq!(screenshot_scale(2048.0, 2560) * 1250.0, 1000.0);
+        assert_eq!(screenshot_scale(5120.0, 3840) * 1920.0, 2560.0);
+        assert_eq!(screenshot_scale(0.0, 2560), 1.0);
+        assert_eq!(screenshot_scale(2048.0, 0), 1.0);
+    }
 
     #[test]
     fn text_tasks_skip_screenshots() {

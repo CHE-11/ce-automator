@@ -779,14 +779,16 @@ fn ocr(ctx: &mut Ctx, _args: &Value) -> Result<Done, String> {
 }
 
 fn look(ctx: &mut Ctx, _args: &Value) -> Result<Done, String> {
-    let image = observe::look(ctx.app, ctx.tab)?;
-    if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(&image)
-        && let Ok(thumb) = driver::shrink_jpeg(&bytes, 480, 60)
-    {
+    let shot = observe::look(ctx.app, ctx.tab)?;
+    if let Ok(thumb) = driver::shrink_jpeg(&shot.bytes, 480, 60) {
         runs::set_last_thumb(ctx.id, crate::automation::jpeg_data_url(&thumb.bytes));
     }
-    ctx.image = Some(image);
-    step("Look at the page", "Screenshot attached.")
+    runs::with_run(ctx.id, |state| state.pending_look = Some((ctx.tab, shot.width)));
+    ctx.image = Some(base64::engine::general_purpose::STANDARD.encode(&shot.bytes));
+    step(
+        "Look at the page",
+        format!("Screenshot attached ({}x{} pixels).", shot.width, shot.height),
+    )
 }
 
 fn upload(ctx: &mut Ctx, args: &Value) -> Result<Done, String> {
